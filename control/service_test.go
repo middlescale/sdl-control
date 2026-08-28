@@ -4096,13 +4096,15 @@ func TestRegistrationResponseIncludesDNSProfile(t *testing.T) {
 	if got, want := resp.GetDnsProfile().GetMatchDomains(), []string{"ms.net", "sales.ms.net"}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("unexpected dns match domains: %v", got)
 	}
+	if got, want := resp.GetDnsProfile().GetPeerNameDomain(), "sales.ms.net"; got != want {
+		t.Fatalf("unexpected peer name domain: got %q, want %q", got, want)
+	}
 }
 
 func TestRegistrationResponseAddsGroupQualifiedDNSMatchDomain(t *testing.T) {
 	ctrl := newControllerWithConfig(t, &config.Config{
-		DefaultDomain:   "ms.net",
-		DNSServers:      []string{"10.26.0.53"},
-		DNSMatchDomains: []string{"ms.net"},
+		DefaultDomain: "ms.net",
+		DNSServers:    []string{"10.26.0.53"},
 		Domains: map[string]config.DomainConfig{
 			"ms.net": {
 				Groups: map[string]config.GroupConfig{
@@ -4124,8 +4126,11 @@ func TestRegistrationResponseAddsGroupQualifiedDNSMatchDomain(t *testing.T) {
 	if resp.GetDnsProfile() == nil {
 		t.Fatalf("expected dns profile in registration response")
 	}
-	if got, want := resp.GetDnsProfile().GetMatchDomains(), []string{"default.ms.net", "ms.net"}; len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if got, want := resp.GetDnsProfile().GetMatchDomains(), []string{"default.ms.net"}; len(got) != len(want) || got[0] != want[0] {
 		t.Fatalf("unexpected dns match domains: %v", got)
+	}
+	if got, want := resp.GetDnsProfile().GetPeerNameDomain(), "default.ms.net"; got != want {
+		t.Fatalf("unexpected peer name domain: got %q, want %q", got, want)
 	}
 }
 

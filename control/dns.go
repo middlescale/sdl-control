@@ -270,6 +270,7 @@ func (c *Controller) BuildClientDNSProfile(token string) *pb.DnsProfile {
 
 	var servers []string
 	var matchDomains []string
+	var peerNameDomain string
 
 	switch {
 	case len(c.cfg.Domains) > 0:
@@ -278,6 +279,7 @@ func (c *Controller) BuildClientDNSProfile(token string) *pb.DnsProfile {
 			return nil
 		}
 		gc := c.cfg.Domains[domainName].Groups[groupName]
+		peerNameDomain = groupName + "." + domainName
 		servers = firstNonEmptyStrings(gc.DNSServers, c.cfg.DNSServers)
 		if len(servers) == 0 {
 			if serviceIP := c.resolveDNSServiceIP(token); serviceIP != "" {
@@ -288,14 +290,16 @@ func (c *Controller) BuildClientDNSProfile(token string) *pb.DnsProfile {
 		}
 		matchDomains = firstNonEmptyStrings(gc.DNSMatchDomains, c.cfg.DNSMatchDomains)
 		if len(matchDomains) == 0 {
-			matchDomains = []string{domainName}
+			matchDomains = []string{peerNameDomain}
+		} else {
+			matchDomains = ensureGroupQualifiedMatchDomains(matchDomains, groupName, domainName)
 		}
-		matchDomains = ensureGroupQualifiedMatchDomains(matchDomains, groupName, domainName)
 	case len(c.cfg.Groups) > 0:
 		gc, ok := c.cfg.Groups[token]
 		if !ok {
 			return nil
 		}
+		peerNameDomain = token
 		servers = firstNonEmptyStrings(gc.DNSServers, c.cfg.DNSServers)
 		if len(servers) == 0 {
 			if serviceIP := c.resolveDNSServiceIP(token); serviceIP != "" {
@@ -306,13 +310,14 @@ func (c *Controller) BuildClientDNSProfile(token string) *pb.DnsProfile {
 		}
 		matchDomains = firstNonEmptyStrings(gc.DNSMatchDomains, c.cfg.DNSMatchDomains)
 		if len(matchDomains) == 0 {
-			matchDomains = []string{token}
+			matchDomains = []string{peerNameDomain}
 		}
 	default:
 		domainName := strings.ToLower(strings.TrimSpace(c.cfg.EffectiveDefaultDomain()))
 		if domainName == "" {
 			return nil
 		}
+		peerNameDomain = domainName
 		servers = cloneStrings(c.cfg.DNSServers)
 		if len(servers) == 0 {
 			if serviceIP := c.resolveDNSServiceIP(token); serviceIP != "" {
@@ -329,12 +334,15 @@ func (c *Controller) BuildClientDNSProfile(token string) *pb.DnsProfile {
 
 	servers = normalizeDNSStrings(servers, false)
 	matchDomains = normalizeDNSStrings(matchDomains, true)
-	if len(servers) == 0 || len(matchDomains) == 0 {
+	peerNameDomains := normalizeDNSStrings([]string{peerNameDomain}, true)
+	if len(servers) == 0 || len(matchDomains) == 0 || len(peerNameDomains) != 1 {
 		return nil
 	}
+	peerNameDomain = peerNameDomains[0]
 	return &pb.DnsProfile{
-		Servers:      servers,
-		MatchDomains: matchDomains,
+		Servers:        servers,
+		MatchDomains:   matchDomains,
+		PeerNameDomain: peerNameDomain,
 	}
 }
 

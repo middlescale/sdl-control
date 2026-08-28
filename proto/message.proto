@@ -30,6 +30,11 @@ message RegistrationRequest {
 message DnsProfile {
     repeated string servers = 1;
     repeated string match_domains = 2;
+    // The only suffix under which peer host names are canonical.  This is
+    // deliberately separate from match_domains: a broad routing suffix such
+    // as "ms.net" must not turn host.ms.net into an alias for
+    // host.default.ms.net.
+    string peer_name_domain = 3;
 }
 
 message DnsQueryRequest {
