@@ -59,6 +59,7 @@ type Controller struct {
 type GatewayNodeInfo struct {
 	GatewayID    string
 	Endpoint     string
+	Version      string
 	Capabilities []string
 	Channels     []*pb.GatewayChannel
 	UpdatedAt    time.Time
@@ -93,6 +94,7 @@ type deviceAuthChallengeState struct {
 type GatewayAdminView struct {
 	GatewayID     string   `json:"gateway_id"`
 	Endpoint      string   `json:"endpoint"`
+	Version       string   `json:"version,omitempty"`
 	Approved      bool     `json:"approved"`
 	Default       bool     `json:"default"`
 	Reported      bool     `json:"reported"`

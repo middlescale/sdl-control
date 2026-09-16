@@ -122,6 +122,27 @@ func TestWriteResponseVersion(t *testing.T) {
 	}
 }
 
+func TestWriteResponseGatewayListIncludesGatewayVersion(t *testing.T) {
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	resp := adminResponse{OK: true, Gateways: []gatewayInfo{{
+		GatewayID: "default",
+		Endpoint:  "gateway.middlescale.net:29901",
+		Version:   "0.3.2+43603fefc05c",
+		Reported:  true,
+		Alive:     true,
+	}}}
+	if err := writeResponse(&stdout, &stderr, "gateway_list", resp); err != nil {
+		t.Fatalf("writeResponse failed: %v", err)
+	}
+	out := stdout.String()
+	for _, want := range []string{"VERSION", "0.3.2+43603fefc05c"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected output to contain %q, got:\n%s", want, out)
+		}
+	}
+}
+
 func TestWriteResponseExitNodeList(t *testing.T) {
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer

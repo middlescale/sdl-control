@@ -68,6 +68,7 @@ type adminResponse struct {
 type gatewayInfo struct {
 	GatewayID     string   `json:"gateway_id"`
 	Endpoint      string   `json:"endpoint"`
+	Version       string   `json:"version,omitempty"`
 	Approved      bool     `json:"approved"`
 	Default       bool     `json:"default"`
 	Reported      bool     `json:"reported"`
@@ -827,12 +828,13 @@ func writeGatewayTable(w io.Writer, gateways []gatewayInfo) {
 		fmt.Fprintln(w, style.muted("  (none)"))
 		return
 	}
-	headers := []string{"ID", "ENDPOINT", "DEFAULT", "APPROVED", "REPORTED", "ALIVE", "CAPABILITIES", "UPDATED AT"}
+	headers := []string{"ID", "ENDPOINT", "VERSION", "DEFAULT", "APPROVED", "REPORTED", "ALIVE", "CAPABILITIES", "UPDATED AT"}
 	rows := make([][]tableCell, 0, len(gateways))
 	for _, gw := range gateways {
 		rows = append(rows, []tableCell{
 			plainCell(valueOrDash(gw.GatewayID)),
 			plainCell(valueOrDash(gw.Endpoint)),
+			plainCell(valueOrDash(gw.Version)),
 			style.boolCell(gw.Default),
 			style.boolCell(gw.Approved),
 			style.boolCell(gw.Reported),

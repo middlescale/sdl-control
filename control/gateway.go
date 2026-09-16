@@ -59,6 +59,7 @@ func (c *Controller) HandleGatewayReportPacket(packet *protocol.Packet) (*protoc
 	c.recordGatewaySeen(GatewayNodeInfo{
 		GatewayID:    req.GetGatewayId(),
 		Endpoint:     primaryEndpoint,
+		Version:      strings.TrimSpace(req.GetGatewayVersion()),
 		Capabilities: append([]string{}, req.GetCapabilities()...),
 		Channels:     normalizedChannels,
 		UpdatedAt:    now,
@@ -71,8 +72,9 @@ func (c *Controller) HandleGatewayReportPacket(packet *protocol.Packet) (*protoc
 			ExpireUnixMs: now.Add(2 * time.Minute).UnixMilli(),
 		})
 	}
-	c.RegisterGatewayNodeWithTransport(
+	c.RegisterGatewayNodeWithTransportVersion(
 		req.GetGatewayId(),
+		req.GetGatewayVersion(),
 		req.GetCapabilities(),
 		normalizedChannels,
 	)
@@ -115,6 +117,7 @@ func marshalGatewayReportProof(req *pb.GatewayReportRequest) ([]byte, error) {
 		ReportUnixMs:   req.GetReportUnixMs(),
 		Nonce:          append([]byte(nil), req.GetNonce()...),
 		GatewayChannel: cloneGatewayChannel(req.GetGatewayChannel()),
+		GatewayVersion: req.GetGatewayVersion(),
 	})
 }
 
@@ -250,6 +253,7 @@ func (c *Controller) ListGateways() []GatewayAdminView {
 		}
 		item.Reported = true
 		item.Alive = now.Sub(seen.UpdatedAt) <= gatewayNodeLease
+		item.Version = seen.Version
 		item.Capabilities = append([]string{}, seen.Capabilities...)
 		item.UpdatedAtUnix = seen.UpdatedAt.Unix()
 		byID[gatewayID] = item
@@ -259,6 +263,7 @@ func (c *Controller) ListGateways() []GatewayAdminView {
 			item.Endpoint = node.Endpoint
 			item.Reported = true
 			item.Alive = now.Sub(node.UpdatedAt) <= gatewayNodeLease
+			item.Version = node.Version
 			item.Capabilities = append([]string{}, node.Capabilities...)
 			item.UpdatedAtUnix = node.UpdatedAt.Unix()
 			byID[gatewayID] = item
@@ -298,6 +303,14 @@ func (c *Controller) RegisterGatewayNodeWithTransport(
 	capabilities []string,
 	channels []*pb.GatewayChannel,
 ) {
+	c.RegisterGatewayNodeWithTransportVersion(gatewayID, "", capabilities, channels)
+}
+
+func (c *Controller) RegisterGatewayNodeWithTransportVersion(
+	gatewayID, version string,
+	capabilities []string,
+	channels []*pb.GatewayChannel,
+) {
 	c.gatewayMu.Lock()
 	normalizedChannels := cloneGatewayChannels(channels)
 	endpoint := primaryGatewayEndpoint(normalizedChannels)
@@ -310,6 +323,7 @@ func (c *Controller) RegisterGatewayNodeWithTransport(
 	c.gatewayNodes[gatewayID] = GatewayNodeInfo{
 		GatewayID:    gatewayID,
 		Endpoint:     endpoint,
+		Version:      strings.TrimSpace(version),
 		Capabilities: append([]string{}, capabilities...),
 		Channels:     normalizedChannels,
 		UpdatedAt:    time.Now(),

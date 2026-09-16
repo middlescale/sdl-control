@@ -161,6 +161,9 @@ message GatewayReportRequest {
     reserved "selected_gateway_channel_kind";
     reserved 8, 9;
     reserved "gateway_udp_public_key", "gateway_udp_key_id";
+    // Optional build identity reported by the gateway. It is included in the
+    // authenticated GatewayReportProof, but is not part of client policy.
+    string gateway_version = 10;
 }
 message GatewayReportProof {
     string gateway_id = 1;
@@ -173,6 +176,7 @@ message GatewayReportProof {
     reserved "selected_gateway_channel_kind";
     reserved 7, 8;
     reserved "gateway_udp_public_key", "gateway_udp_key_id";
+    string gateway_version = 9;
 }
 message GatewayReportAck {
     bool ok = 1;

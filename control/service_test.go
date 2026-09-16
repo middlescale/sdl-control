@@ -2627,6 +2627,46 @@ func TestGatewayReportAndRegistrationGrant(t *testing.T) {
 	}
 }
 
+func TestGatewayReportVersionAppearsInAdminList(t *testing.T) {
+	ctrl := newTestController(t)
+	defer ctrl.Stop()
+	report := newSignedGatewayReport(t, testGatewayTicketSecret, "gw-version", "127.0.0.1:51820", []string{"udp_blind_relay_v1"}, time.Now(), randomGatewayNonce(t))
+	report.GatewayVersion = "0.3.2+43603fefc05c"
+	signGatewayReportForTest(t, testGatewayTicketSecret, report)
+	if _, err := ctrl.HandleGatewayReportPacket(newGatewayReportPacket(t, report)); err != nil {
+		t.Fatalf("HandleGatewayReportPacket failed: %v", err)
+	}
+	for _, gateway := range ctrl.ListGateways() {
+		if gateway.GatewayID == "gw-version" {
+			if gateway.Version != report.GatewayVersion {
+				t.Fatalf("gateway version = %q, want %q", gateway.Version, report.GatewayVersion)
+			}
+			return
+		}
+	}
+	t.Fatal("reported gateway missing from admin list")
+}
+
+func TestGatewayReportRejectsTamperedVersion(t *testing.T) {
+	ctrl := newTestController(t)
+	defer ctrl.Stop()
+	report := newSignedGatewayReport(t, testGatewayTicketSecret, "gw-version-tampered", "127.0.0.1:51820", []string{"udp_blind_relay_v1"}, time.Now(), randomGatewayNonce(t))
+	report.GatewayVersion = "0.3.2+43603fefc05c"
+	signGatewayReportForTest(t, testGatewayTicketSecret, report)
+	report.GatewayVersion = "forged-version"
+	resp, err := ctrl.HandleGatewayReportPacket(newGatewayReportPacket(t, report))
+	if err != nil {
+		t.Fatalf("HandleGatewayReportPacket failed: %v", err)
+	}
+	var ack pb.GatewayReportAck
+	if err := proto.Unmarshal(resp.Payload, &ack); err != nil {
+		t.Fatalf("unmarshal gateway report ack failed: %v", err)
+	}
+	if ack.GetOk() || ack.GetReason() != "invalid_signature" {
+		t.Fatalf("expected tampered version rejection, ack=%+v", ack)
+	}
+}
+
 func TestGatewayReportRejectsInvalidSignature(t *testing.T) {
 	ctrl := newTestController(t)
 	defer ctrl.Stop()
