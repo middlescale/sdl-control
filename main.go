@@ -188,7 +188,7 @@ func main() {
 		log.Fatalf("create controller failed: %v", err)
 	}
 
-	adminSocket := firstNonEmpty(os.Getenv("ADMIN_SOCKET_PATH"), "/tmp/sdl-control-admin.sock")
+	adminSocket := firstNonEmpty(os.Getenv("ADMIN_SOCKET_PATH"), "/run/sdl-control/admin.sock")
 	if err := handlers.StartAdminUnixServer(ctx, ctrl, adminSocket, version); err != nil {
 		log.Fatalf("start admin unix socket failed: %v", err)
 	}

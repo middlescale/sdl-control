@@ -766,26 +766,26 @@ func call(socket string, req adminRequest) adminResponse {
 
 func fatalUsage() {
 	fmt.Fprintln(os.Stderr, "usage:")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] version")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] user create --id/-u user1 [--group/-g sales.ms.net]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] user list [--id/-u 'user-*'] [--name/-n huang]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] device list --id/-u u-1")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] device issue-auth-ticket --id/-u u-1 [--group/-g default.ms.net] [--ttl-seconds/-t 300]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] device extend-expiry --id/-u u-1 (--device-id/-d dev-1 | --all) [--group/-g sales.ms.net] [--ttl-seconds/-t 2592000]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] device rename --id/-u u-1 --device-id/-d dev-1 --name/-n node-1 [--group/-g sales.ms.net]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] device delete --id/-u u-1 --device-id/-d dev-1 [--group/-g sales.ms.net]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] gateway --list")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] gateway --enlist gw-1")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] gateway --delist gw-1")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] exit-node list [--id/-u u-1]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] exit-node approve [--id/-u u-1] <device-id>")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] exit-node approve --id/-u u-1 --name/-n node-1")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] exit-node revoke --id/-u u-1 --device-id/-d dev-1")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] dnsDomains")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] dnsSnapshot --domain/-d ms.net [--group/-g default]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] collectDebug --name/-n win10-node [--group/-g default.ms.net] [--userId/-u u-1] [--sections/-s runtime,gateway,peers,routes,nat,traffic] [--timeoutSec/-t 10]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] startDebugWatch --name/-n win10-node [--group/-g default.ms.net] [--userId/-u u-1] [--sections/-s all,gateway,icmp,punch,route,runtime] [--durationSec/-d 300] [--timeoutSec/-t 10]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /tmp/sdl-control-admin.sock] [--json] stopDebugWatch --name/-n win10-node [--group/-g default.ms.net] [--userId/-u u-1] [--timeoutSec/-t 10]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] version")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] user create --id/-u user1 [--group/-g sales.ms.net]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] user list [--id/-u 'user-*'] [--name/-n huang]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] device list --id/-u u-1")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] device issue-auth-ticket --id/-u u-1 [--group/-g default.ms.net] [--ttl-seconds/-t 300]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] device extend-expiry --id/-u u-1 (--device-id/-d dev-1 | --all) [--group/-g sales.ms.net] [--ttl-seconds/-t 2592000]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] device rename --id/-u u-1 --device-id/-d dev-1 --name/-n node-1 [--group/-g sales.ms.net]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] device delete --id/-u u-1 --device-id/-d dev-1 [--group/-g sales.ms.net]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] gateway --list")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] gateway --enlist gw-1")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] gateway --delist gw-1")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] exit-node list [--id/-u u-1]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] exit-node approve [--id/-u u-1] <device-id>")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] exit-node approve --id/-u u-1 --name/-n node-1")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] exit-node revoke --id/-u u-1 --device-id/-d dev-1")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] dnsDomains")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] dnsSnapshot --domain/-d ms.net [--group/-g default]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] collectDebug --name/-n win10-node [--group/-g default.ms.net] [--userId/-u u-1] [--sections/-s runtime,gateway,peers,routes,nat,traffic] [--timeoutSec/-t 10]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] startDebugWatch --name/-n win10-node [--group/-g default.ms.net] [--userId/-u u-1] [--sections/-s all,gateway,icmp,punch,route,runtime] [--durationSec/-d 300] [--timeoutSec/-t 10]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] stopDebugWatch --name/-n win10-node [--group/-g default.ms.net] [--userId/-u u-1] [--timeoutSec/-t 10]")
 	os.Exit(2)
 }
 
@@ -805,7 +805,7 @@ func defaultSocketPath() string {
 	if v := os.Getenv("SDL_ADMIN_SOCKET"); strings.TrimSpace(v) != "" {
 		return v
 	}
-	return "/tmp/sdl-control-admin.sock"
+	return "/run/sdl-control/admin.sock"
 }
 
 type kv struct {

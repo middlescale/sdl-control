@@ -177,7 +177,9 @@ Requirements:
 
 ## Admin CLI
 
-`sdl-admin` talks to `sdl-control` through the local Unix domain socket. The default socket is `/tmp/sdl-control-admin.sock`; override it with `--socket` or `SDL_ADMIN_SOCKET`.
+`sdl-admin` talks to `sdl-control` through the local Unix domain socket. The default socket is `/run/sdl-control/admin.sock`; override it with `--socket` or `SDL_ADMIN_SOCKET`.
+
+For a bare-metal service running as a non-root user, provision `/run/sdl-control` as mode `0700` owned by that service user (with systemd, set `RuntimeDirectory=sdl-control` and `RuntimeDirectoryMode=0700`). The container image creates this directory for UID 1000. Custom `ADMIN_SOCKET_PATH` values must use a directory owned by the service user, with no group or other write permission and with trusted ancestors. The old socket directly under `/tmp` is no longer supported; use a private subdirectory if you need a temporary socket. Point `sdl-admin` and any local `sdl-dns` instance at the same socket.
 
 Examples:
 

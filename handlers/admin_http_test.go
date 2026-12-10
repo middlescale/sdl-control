@@ -88,7 +88,7 @@ func TestAdminHTTPVersion(t *testing.T) {
 func TestAdminUnixVersion(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	socketPath := filepath.Join(t.TempDir(), "admin.sock")
+	socketPath := filepath.Join(newAdminTestSocketDir(t), "admin.sock")
 	if err := StartAdminUnixServer(ctx, nil, socketPath, "0.7.3-test"); err != nil {
 		t.Fatalf("start admin unix server: %v", err)
 	}

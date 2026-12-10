@@ -24,6 +24,7 @@ COPY --from=builder /out/sdl-control /usr/local/bin/sdl-control
 COPY --from=builder /out/sdl-admin /usr/local/bin/sdl-admin
 # Optional directory for autocert cache
 RUN mkdir -p /var/lib/sdl-control && chown 1000:1000 /var/lib/sdl-control || true
+RUN install -d -m 0700 -o 1000 -g 1000 /run/sdl-control
 
 EXPOSE 80/tcp
 EXPOSE 4433/udp

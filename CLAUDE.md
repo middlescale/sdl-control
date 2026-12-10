@@ -80,7 +80,7 @@ go test -v ./control          # Run tests with verbose output
 
 ## Administrator Commands
 
-The `sdl-admin` tool provides administrative functionality through a Unix Domain Socket (default: `/tmp/sdl-control-admin.sock`):
+The `sdl-admin` tool provides administrative functionality through a Unix Domain Socket (default: `/run/sdl-control/admin.sock`):
 
 ```bash
 ./sdl-admin user create --id user1 --group sales.ms.net
@@ -131,4 +131,4 @@ Gateway registration/keepalive uses shared-secret HMAC auth plus separate admin 
 - `TLS_REQUIRE_CLIENT_CERT`
 - `REQUIRE_REGISTRATION_PROOF` (default `true`; set to `false` only temporarily during rollout if upgrading `sdl-control` before `0.8.0` or older `sdl` clients)
 - `LOG_LEVEL`
-- `ADMIN_SOCKET_PATH` (Unix Domain Socket path for admin commands, default `/tmp/sdl-control-admin.sock`)
+- `ADMIN_SOCKET_PATH` (Unix Domain Socket path for admin commands, default `/run/sdl-control/admin.sock`)
