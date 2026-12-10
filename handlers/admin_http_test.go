@@ -27,6 +27,64 @@ func TestAdminHTTPAuthRejectsMissingToken(t *testing.T) {
 	}
 }
 
+func TestAdminHTTPAuthRejectsWrongToken(t *testing.T) {
+	for _, header := range []string{"Bearer secrex", "Bearer secret-extra", "Basic secret"} {
+		req := httptest.NewRequest(http.MethodGet, "/admin/v1/version", nil)
+		req.Header.Set("Authorization", header)
+		rec := httptest.NewRecorder()
+		adminHTTPAuth("secret", adminHTTPHandler(nil, "test-version")).ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("incorrect credentials returned status %d", rec.Code)
+		}
+	}
+}
+
+func TestAdminHTTPListenPolicy(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
+		if _, err := resolveAdminHTTPAddr(addr, false); err != nil {
+			t.Errorf("loopback address %s rejected: %v", addr, err)
+		}
+	}
+	for _, addr := range []string{":0", "0.0.0.0:0", "[::]:0", "192.0.2.1:0"} {
+		if _, err := resolveAdminHTTPAddr(addr, false); err == nil {
+			t.Errorf("non-loopback address %s accepted without opt-in", addr)
+		}
+		if _, err := resolveAdminHTTPAddr(addr, true); err != nil {
+			t.Errorf("explicit opt-in rejected %s: %v", addr, err)
+		}
+	}
+}
+
+func TestAdminHTTPPostBodyLimits(t *testing.T) {
+	bodyAtLimit := "{}" + strings.Repeat(" ", maxAdminHTTPRequestBytes-2)
+	for _, tc := range []struct {
+		name    string
+		body    string
+		chunked bool
+		status  int
+	}{
+		{"empty", "", false, http.StatusOK},
+		{"at limit", bodyAtLimit, true, http.StatusOK},
+		{"known oversized length", bodyAtLimit + " ", false, http.StatusRequestEntityTooLarge},
+		{"chunked oversized after valid JSON", bodyAtLimit + " ", true, http.StatusRequestEntityTooLarge},
+		{"trailing value", "{} {}", false, http.StatusBadRequest},
+		{"excessive operation timeout", `{"timeout_sec":31}`, false, http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/admin/v1/version", strings.NewReader(tc.body))
+			if tc.chunked {
+				req.ContentLength = -1
+				req.TransferEncoding = []string{"chunked"}
+			}
+			rec := httptest.NewRecorder()
+			adminHTTPHandler(nil, "test-version").ServeHTTP(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("expected %d, got %d: %s", tc.status, rec.Code, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestAdminHTTPListDevices(t *testing.T) {
 	ctrl := newTestController(t)
 	userID := "user-" + filepath.Base(t.TempDir()) + "-" + strings.ReplaceAll(time.Now().UTC().Format("150405.000000000"), ".", "")

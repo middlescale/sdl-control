@@ -195,10 +195,18 @@ func main() {
 	adminHTTPAddr := firstNonEmpty(os.Getenv("ADMIN_HTTP_ADDR"), cfg.AdminHTTPAddr)
 	adminHTTPToken := firstNonEmpty(os.Getenv("ADMIN_HTTP_TOKEN"), cfg.AdminHTTPToken)
 	if strings.TrimSpace(adminHTTPAddr) != "" {
+		allowNonLoopback := cfg.AdminHTTPAllowNonLoopback
+		if value := strings.TrimSpace(os.Getenv("ADMIN_HTTP_ALLOW_NON_LOOPBACK")); value != "" {
+			parsed, err := strconv.ParseBool(value)
+			if err != nil {
+				log.Fatalf("invalid ADMIN_HTTP_ALLOW_NON_LOOPBACK value: %v", err)
+			}
+			allowNonLoopback = parsed
+		}
 		if strings.TrimSpace(adminHTTPToken) == "" {
 			log.Fatalf("ADMIN_HTTP_TOKEN/admin_http_token is required when admin_http_addr is enabled")
 		}
-		if err := handlers.StartAdminHTTPServer(ctx, ctrl, adminHTTPAddr, adminHTTPToken, version); err != nil {
+		if err := handlers.StartAdminHTTPServer(ctx, ctrl, adminHTTPAddr, adminHTTPToken, version, allowNonLoopback); err != nil {
 			log.Fatalf("start admin http server failed: %v", err)
 		}
 	}

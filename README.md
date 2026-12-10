@@ -134,6 +134,7 @@ Environment variables override the config file.
 - `ADMIN_SOCKET_PATH`
 - `ADMIN_HTTP_ADDR`
 - `ADMIN_HTTP_TOKEN`
+- `ADMIN_HTTP_ALLOW_NON_LOOPBACK`
 - `UM_STORE_JSON_PATH`
 - `UM_STORE_MIGRATION_JSON_PATH`
 
@@ -224,10 +225,10 @@ Notes:
 
 ## Internal Admin HTTP API
 
-For split deployment with `sdl-www`, enable the internal admin HTTP API:
+The internal admin HTTP API is off unless `ADMIN_HTTP_ADDR` (or `admin_http_addr` in the config) is set. When enabled, its plaintext listener is restricted to loopback by default:
 
 ```bash
-ADMIN_HTTP_ADDR=0.0.0.0:8081
+ADMIN_HTTP_ADDR=127.0.0.1:8081
 ADMIN_HTTP_TOKEN=<strong-token>
 ```
 
@@ -245,7 +246,9 @@ Requests must include:
 Authorization: Bearer <ADMIN_HTTP_TOKEN>
 ```
 
-Bind this listener only on a private network and restrict access to trusted hosts such as `sdl-www`.
+For an off-host `sdl-www`, terminate TLS in a reverse proxy and keep the plaintext backend inaccessible to untrusted hosts. If the backend must listen on a private container network, explicitly set `ADMIN_HTTP_ALLOW_NON_LOOPBACK=true` (or `"admin_http_allow_non_loopback": true` in the config). Existing non-loopback listeners need this explicit opt-in or a move to loopback before upgrading. Do not expose the plaintext listener publicly: it carries the administrative bearer token.
+
+JSON POST bodies are limited to 1 MiB. Admin HTTP debug operations accept `timeout_sec` up to 30 seconds; this does not change Unix socket behavior.
 
 ## Gateway Model
 

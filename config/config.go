@@ -29,6 +29,7 @@ type Config struct {
 	ListenAddr                string                  `json:"listen_addr"`
 	AdminHTTPAddr             string                  `json:"admin_http_addr,omitempty"`
 	AdminHTTPToken            string                  `json:"admin_http_token,omitempty"`
+	AdminHTTPAllowNonLoopback bool                    `json:"admin_http_allow_non_loopback,omitempty"`
 	DatabaseURL               string                  `json:"database_url,omitempty"`
 	AutoCertDomain            string                  `json:"autocert_domain"`
 	AutoCertHTTPAddr          string                  `json:"autocert_http_addr"`

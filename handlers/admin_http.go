@@ -2,8 +2,12 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -14,8 +18,36 @@ import (
 	log "github.com/sirupsen/logrus"
 )
 
-func StartAdminHTTPServer(ctx context.Context, ctrl *control.Controller, addr string, token string, version string) error {
-	ln, err := net.Listen("tcp", addr)
+const (
+	maxAdminHTTPRequestBytes  = 1 << 20
+	adminHTTPReadTimeout      = 10 * time.Second
+	adminHTTPIdleTimeout      = 30 * time.Second
+	maxAdminHTTPOperationSecs = 30
+	// WriteTimeout starts after the headers, so allow time for the body,
+	// a bounded debug operation, and writing the response.
+	adminHTTPWriteTimeout = adminHTTPReadTimeout + maxAdminHTTPOperationSecs*time.Second + 5*time.Second
+)
+
+func resolveAdminHTTPAddr(addr string, allowNonLoopback bool) (*net.TCPAddr, error) {
+	listenAddr, err := net.ResolveTCPAddr("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("resolve admin HTTP address %s: %w", addr, err)
+	}
+	if !allowNonLoopback && !listenAddr.IP.IsLoopback() {
+		return nil, fmt.Errorf("admin HTTP address %s is not loopback; use a loopback TLS proxy backend or explicitly set ADMIN_HTTP_ALLOW_NON_LOOPBACK=true for a trusted private network", addr)
+	}
+	return listenAddr, nil
+}
+
+func StartAdminHTTPServer(ctx context.Context, ctrl *control.Controller, addr string, token string, version string, allowNonLoopback bool) error {
+	if strings.TrimSpace(token) == "" {
+		return errors.New("admin HTTP bearer token is required")
+	}
+	listenAddr, err := resolveAdminHTTPAddr(addr, allowNonLoopback)
+	if err != nil {
+		return err
+	}
+	ln, err := net.ListenTCP("tcp", listenAddr)
 	if err != nil {
 		return fmt.Errorf("admin http listen %s: %w", addr, err)
 	}
@@ -24,6 +56,12 @@ func StartAdminHTTPServer(ctx context.Context, ctrl *control.Controller, addr st
 	server := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       adminHTTPReadTimeout,
+		WriteTimeout:      adminHTTPWriteTimeout,
+		IdleTimeout:       adminHTTPIdleTimeout,
+	}
+	if !listenAddr.IP.IsLoopback() {
+		log.Warnf("admin HTTP is listening on %s without TLS; use only behind a TLS proxy or on an isolated private network", ln.Addr())
 	}
 	go func() {
 		<-ctx.Done()
@@ -34,7 +72,7 @@ func StartAdminHTTPServer(ctx context.Context, ctrl *control.Controller, addr st
 		}
 	}()
 	go func() {
-		log.Infof("admin HTTP server listening on %s", addr)
+		log.Infof("admin HTTP server listening on %s", ln.Addr())
 		if err := server.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Errorf("admin HTTP server error: %v", err)
 		}
@@ -43,9 +81,10 @@ func StartAdminHTTPServer(ctx context.Context, ctrl *control.Controller, addr st
 }
 
 func adminHTTPAuth(token string, next http.Handler) http.Handler {
-	expected := "Bearer " + strings.TrimSpace(token)
+	expected := sha256.Sum256([]byte("Bearer " + strings.TrimSpace(token)))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.TrimSpace(r.Header.Get("Authorization")) != expected {
+		provided := sha256.Sum256([]byte(strings.TrimSpace(r.Header.Get("Authorization"))))
+		if subtle.ConstantTimeCompare(provided[:], expected[:]) != 1 {
 			writeAdminHTTPJSON(w, http.StatusUnauthorized, adminResponse{OK: false, Error: "unauthorized"})
 			return
 		}
@@ -77,16 +116,25 @@ func adminHTTPHandler(ctrl *control.Controller, version string) http.Handler {
 			writeAdminHTTPJSON(w, http.StatusMethodNotAllowed, adminResponse{OK: false, Error: "this action requires POST"})
 			return
 		}
-		req, err := adminRequestFromHTTP(r)
+		req, err := adminRequestFromHTTP(w, r)
 		if err != nil {
+			var sizeErr *http.MaxBytesError
+			if errors.As(err, &sizeErr) {
+				writeAdminHTTPJSON(w, http.StatusRequestEntityTooLarge, adminResponse{OK: false, Error: "request body too large"})
+				return
+			}
 			writeAdminHTTPJSON(w, http.StatusBadRequest, adminResponse{OK: false, Error: err.Error()})
+			return
+		}
+		if req.TimeoutSec > maxAdminHTTPOperationSecs {
+			writeAdminHTTPJSON(w, http.StatusBadRequest, adminResponse{OK: false, Error: fmt.Sprintf("timeout_sec cannot exceed %d for admin HTTP", maxAdminHTTPOperationSecs)})
 			return
 		}
 		writeAdminHTTPJSON(w, http.StatusOK, executeAdminRequest(ctrl, version, req))
 	})
 }
 
-func adminRequestFromHTTP(r *http.Request) (adminRequest, error) {
+func adminRequestFromHTTP(w http.ResponseWriter, r *http.Request) (adminRequest, error) {
 	action := strings.TrimPrefix(r.URL.Path, "/admin/v1/")
 	action = strings.Trim(action, "/")
 	req := adminRequest{Action: action}
@@ -101,11 +149,19 @@ func adminRequestFromHTTP(r *http.Request) (adminRequest, error) {
 		req.Name = q.Get("name")
 		return req, nil
 	}
-	defer r.Body.Close()
-	if r.ContentLength == 0 {
+	if r.ContentLength > maxAdminHTTPRequestBytes {
+		return adminRequest{}, &http.MaxBytesError{Limit: maxAdminHTTPRequestBytes}
+	}
+	body := http.MaxBytesReader(w, r.Body, maxAdminHTTPRequestBytes)
+	defer body.Close()
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return adminRequest{}, err
+	}
+	if len(data) == 0 {
 		return req, nil
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.Unmarshal(data, &req); err != nil {
 		return adminRequest{}, err
 	}
 	if strings.TrimSpace(req.Action) == "" {
