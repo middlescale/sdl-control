@@ -33,7 +33,7 @@ func BuildRegistrationSignedPayload(nonce []byte, group, deviceID string, device
 	return buf
 }
 
-func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet, remoteAddr net.Addr) (*protocol.Packet, error) {
+func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet) (*protocol.Packet, error) {
 	log.Debugf("收到客户端 HandshakeRequest Packet: %s", reqPacket.DebugString())
 	var req pb.HandshakeRequest
 	if err := proto.Unmarshal(reqPacket.Payload, &req); err != nil {
@@ -45,8 +45,6 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet, remoteAdd
 	if _, err := rand.Read(registrationNonce); err != nil {
 		return nil, fmt.Errorf("generate registration nonce failed: %w", err)
 	}
-	c.setPendingHandshakeCapabilities(remoteAddr, negotiatedCapabilities)
-
 	rsp := &pb.HandshakeResponse{
 		Version:           "goversion-1.0.0",
 		Capabilities:      negotiatedCapabilities,
@@ -891,33 +889,6 @@ func verifyRegistrationProof(registration *pb.RegistrationRequest, registrationN
 		return fmt.Errorf("invalid registration signature")
 	}
 	return nil
-}
-
-func (c *Controller) setPendingHandshakeCapabilities(remoteAddr net.Addr, capabilities []string) {
-	if remoteAddr == nil {
-		return
-	}
-	c.mu.Lock()
-	c.handshakeCaps[remoteAddr.String()] = append([]string(nil), capabilities...)
-	c.mu.Unlock()
-}
-
-func (c *Controller) pendingHandshakeCapabilities(remoteAddr net.Addr) []string {
-	if remoteAddr == nil {
-		return nil
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return append([]string(nil), c.handshakeCaps[remoteAddr.String()]...)
-}
-
-func (c *Controller) clearPendingHandshakeCapabilities(remoteAddr net.Addr) {
-	if remoteAddr == nil {
-		return
-	}
-	c.mu.Lock()
-	delete(c.handshakeCaps, remoteAddr.String())
-	c.mu.Unlock()
 }
 
 func hasCapability(capabilities []string, capability string) bool {

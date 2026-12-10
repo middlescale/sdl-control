@@ -191,7 +191,6 @@ func (nc *NetworkControl) TouchCipherSession(remoteAddr net.Addr) {
 }
 
 func (c *Controller) LeaveByRemoteAddr(remoteAddr net.Addr) {
-	c.clearPendingHandshakeCapabilities(remoteAddr)
 	c.nc.LeaveByRemoteAddr(remoteAddr)
 }
 

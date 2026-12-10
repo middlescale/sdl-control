@@ -50,9 +50,7 @@ func TestHandleHandshakePacketSuccess(t *testing.T) {
 		DstIP:    net.ParseIP("0.0.0.1"),
 		Payload:  payload,
 	}
-	remoteAddr := &net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 1111}
-
-	respPacket, err := ctrl.HandleHandshakePacket(reqPacket, remoteAddr)
+	respPacket, err := ctrl.HandleHandshakePacket(reqPacket)
 	if err != nil {
 		t.Fatalf("HandleHandshakePacket failed: %v", err)
 	}
@@ -108,7 +106,7 @@ func TestHandleHandshakePacketInvalidPayload(t *testing.T) {
 		Payload:  []byte{0x01, 0x02},
 	}
 
-	if _, err := ctrl.HandleHandshakePacket(reqPacket, &net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 1111}); err == nil {
+	if _, err := ctrl.HandleHandshakePacket(reqPacket); err == nil {
 		t.Fatalf("expected error for invalid payload")
 	}
 }
@@ -130,7 +128,7 @@ func TestHandleHandshakePacketUnsupportedCapabilities(t *testing.T) {
 		SrcIP:    net.ParseIP("10.26.0.2"),
 		DstIP:    net.ParseIP("0.0.0.1"),
 		Payload:  payload,
-	}, &net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 1111})
+	})
 	if err != nil {
 		t.Fatalf("HandleHandshakePacket failed: %v", err)
 	}
@@ -148,27 +146,11 @@ func TestRegistrationPersistsNegotiatedCapabilities(t *testing.T) {
 	defer ctrl.Stop()
 
 	remoteAddr := &net.UDPAddr{IP: net.ParseIP("1.1.1.10"), Port: 1111}
-	req := &pb.HandshakeRequest{
-		Version:      "test-client",
-		Capabilities: []string{"udp_endpoint_report_v1", "punch_coord_v1", "unknown_cap"},
-	}
-	payload, err := proto.Marshal(req)
-	if err != nil {
-		t.Fatalf("marshal handshake request failed: %v", err)
-	}
-	if _, err := ctrl.HandleHandshakePacket(&protocol.Packet{
-		Proto:    protocol.ProtocolService,
-		AppProto: protocol.AppProtoHandshakeRequest,
-		SrcIP:    net.ParseIP("10.26.0.2"),
-		DstIP:    net.ParseIP("0.0.0.1"),
-		Payload:  payload,
-	}, remoteAddr); err != nil {
-		t.Fatalf("HandleHandshakePacket failed: %v", err)
-	}
+	handshake := testHandshake(t, ctrl, "udp_endpoint_report_v1", "punch_coord_v1", "unknown_cap")
 
 	regReq := newBaseRegisterReq("dev-cap-a", "node-cap-a")
 	ensureAuthed(t, ctrl, regReq.GetToken(), regReq.GetDeviceId(), regReq.GetDevicePubKey())
-	respPacket, err := registerWithPendingHandshakeCapabilities(ctrl, newRegistrationPacket(t, regReq), remoteAddr)
+	respPacket, err := registerWithHandshake(ctrl, newRegistrationPacket(t, regReq), remoteAddr, handshake)
 	if err != nil {
 		t.Fatalf("HandleRegistrationPacket failed: %v", err)
 	}
@@ -194,27 +176,11 @@ func TestRegistrationAllowsMissingUDPEndpointReportCapability(t *testing.T) {
 	defer ctrl.Stop()
 
 	remoteAddr := &net.UDPAddr{IP: net.ParseIP("1.1.1.11"), Port: 1112}
-	req := &pb.HandshakeRequest{
-		Version:      "test-client",
-		Capabilities: []string{"punch_coord_v1"},
-	}
-	payload, err := proto.Marshal(req)
-	if err != nil {
-		t.Fatalf("marshal handshake request failed: %v", err)
-	}
-	if _, err := ctrl.HandleHandshakePacket(&protocol.Packet{
-		Proto:    protocol.ProtocolService,
-		AppProto: protocol.AppProtoHandshakeRequest,
-		SrcIP:    net.ParseIP("10.26.0.2"),
-		DstIP:    net.ParseIP("0.0.0.1"),
-		Payload:  payload,
-	}, remoteAddr); err != nil {
-		t.Fatalf("HandleHandshakePacket failed: %v", err)
-	}
+	handshake := testHandshake(t, ctrl, "punch_coord_v1")
 
 	regReq := newBaseRegisterReq("dev-cap-bad", "node-cap-bad")
 	ensureAuthed(t, ctrl, regReq.GetToken(), regReq.GetDeviceId(), regReq.GetDevicePubKey())
-	respPacket, err := registerWithPendingHandshakeCapabilities(ctrl, newRegistrationPacket(t, regReq), remoteAddr)
+	respPacket, err := registerWithHandshake(ctrl, newRegistrationPacket(t, regReq), remoteAddr, handshake)
 	if err != nil {
 		t.Fatalf("expected registration to proceed without udp_endpoint_report_v1, got %v", err)
 	}
@@ -235,23 +201,20 @@ func TestRegistrationAllowsMissingUDPEndpointReportCapability(t *testing.T) {
 	}
 }
 
-func TestRegistrationRetryReusesHandshakeCapabilitiesForSameRemote(t *testing.T) {
+func TestRegistrationRetryReusesHandshakeAfterAuthPending(t *testing.T) {
 	ctrl := newTestController(t)
 	defer ctrl.Stop()
 
 	remoteAddr := &net.UDPAddr{IP: net.ParseIP("1.1.1.12"), Port: 1113}
-	handshakeRemote(t, ctrl, remoteAddr)
-
-	regReq1 := newBaseRegisterReq("dev-cap-retry-a", "node-cap-retry-a")
-	ensureAuthed(t, ctrl, regReq1.GetToken(), regReq1.GetDeviceId(), regReq1.GetDevicePubKey())
-	if _, err := registerWithPendingHandshakeCapabilities(ctrl, newRegistrationPacket(t, regReq1), remoteAddr); err != nil {
-		t.Fatalf("first HandleRegistrationPacket failed: %v", err)
+	handshake := testHandshake(t, ctrl)
+	regReq := newBaseRegisterReq("dev-cap-retry", "node-cap-retry")
+	packet := newRegistrationPacket(t, regReq)
+	if _, err := registerWithHandshake(ctrl, packet, remoteAddr, handshake); err == nil || !strings.Contains(err.Error(), "not_auth") {
+		t.Fatalf("first registration should fail due to missing authorization, got %v", err)
 	}
-
-	regReq2 := newBaseRegisterReq("dev-cap-retry-b", "node-cap-retry-b")
-	ensureAuthed(t, ctrl, regReq2.GetToken(), regReq2.GetDeviceId(), regReq2.GetDevicePubKey())
-	if _, err := registerWithPendingHandshakeCapabilities(ctrl, newRegistrationPacket(t, regReq2), remoteAddr); err != nil {
-		t.Fatalf("second HandleRegistrationPacket should reuse handshake capabilities, got %v", err)
+	ensureAuthed(t, ctrl, regReq.GetToken(), regReq.GetDeviceId(), regReq.GetDevicePubKey())
+	if _, err := registerWithHandshake(ctrl, packet, remoteAddr, handshake); err != nil {
+		t.Fatalf("registration retry should accept the current handshake, got %v", err)
 	}
 }
 
@@ -1639,7 +1602,7 @@ func TestFailedRegistrationClearsStalePunchCandidateState(t *testing.T) {
 	}
 
 	delete(ctrl.um.authedDevices, "ms.net|dev-b")
-	if _, _, err := registerWithPendingHandshakeCapabilitiesAndVirtualIP(ctrl, newRegistrationPacket(t, dstReq), dstRemote); err == nil {
+	if _, err := registerWithHandshake(ctrl, newRegistrationPacket(t, dstReq), dstRemote, testHandshake(t, ctrl)); err == nil || !strings.Contains(err.Error(), "not_auth") {
 		t.Fatalf("expected registration auth failure")
 	}
 
@@ -1907,7 +1870,7 @@ func TestHandleRegistrationPacketConflictAndAllowIpChange(t *testing.T) {
 		t.Fatalf("unexpected public port: %d", resp1.GetPublicPort())
 	}
 
-	_, err := registerWithPendingHandshakeCapabilities(ctrl, newRegistrationPacket(t, &pb.RegistrationRequest{
+	_, err := registerWithHandshake(ctrl, newRegistrationPacket(t, &pb.RegistrationRequest{
 		Token:         "ms.net",
 		DeviceId:      "dev-b",
 		Name:          "node-b",
@@ -1915,7 +1878,7 @@ func TestHandleRegistrationPacketConflictAndAllowIpChange(t *testing.T) {
 		AllowIpChange: false,
 		DevicePubKey:  append([]byte(nil), pubB...),
 		OnlineKxPub:   testOnlineKxPub("dev-b-v1"),
-	}), handshakeRemote(t, ctrl, &net.UDPAddr{IP: net.ParseIP("5.6.7.8"), Port: 7788}))
+	}), &net.UDPAddr{IP: net.ParseIP("5.6.7.8"), Port: 7788}, testHandshake(t, ctrl))
 	if err == nil {
 		t.Fatalf("expected conflict error")
 	}
@@ -1972,14 +1935,14 @@ func TestHandleRegistrationPacketInvalidRequestedIP(t *testing.T) {
 	ctrl := newTestController(t)
 	defer ctrl.Stop()
 
-	_, err := registerWithPendingHandshakeCapabilities(ctrl, newRegistrationPacket(t, &pb.RegistrationRequest{
+	_, err := registerWithHandshake(ctrl, newRegistrationPacket(t, &pb.RegistrationRequest{
 		Token:        "ms.net",
 		DeviceId:     "dev-a",
 		Name:         "node-a",
 		VirtualIp:    util.IpToUint32(net.ParseIP("10.27.0.1")),
 		DevicePubKey: []byte("pk-dev-a"),
 		OnlineKxPub:  testOnlineKxPub("dev-a-v1"),
-	}), handshakeRemote(t, ctrl, &net.UDPAddr{IP: net.ParseIP("9.9.9.9"), Port: 9999}))
+	}), &net.UDPAddr{IP: net.ParseIP("9.9.9.9"), Port: 9999}, testHandshake(t, ctrl))
 	if err == nil {
 		t.Fatalf("expected invalid requested ip error")
 	}
@@ -2427,18 +2390,20 @@ func TestLeaveByRemoteAddrMarksControlOffline(t *testing.T) {
 	}
 }
 
-func TestLeaveByRemoteAddrClearsPendingHandshakeCapabilities(t *testing.T) {
+func TestRegistrationUsesOnlyItsOwnHandshakeCapabilities(t *testing.T) {
 	ctrl := newTestController(t)
 	defer ctrl.Stop()
 
-	remoteAddr := handshakeRemote(t, ctrl, &net.UDPAddr{IP: net.ParseIP("1.1.1.13"), Port: 1114})
-	ctrl.LeaveByRemoteAddr(remoteAddr)
+	remoteAddr := &net.UDPAddr{IP: net.ParseIP("1.1.1.13"), Port: 1114}
+	handshake := testHandshake(t, ctrl, "unknown_capability")
+	// An unrelated session negotiating capabilities must not change this one.
+	_ = testHandshake(t, ctrl, "udp_endpoint_report_v1", "punch_coord_v1")
 
 	regReq := newBaseRegisterReq("dev-cap-clear-a", "node-cap-clear-a")
 	ensureAuthed(t, ctrl, regReq.GetToken(), regReq.GetDeviceId(), regReq.GetDevicePubKey())
-	respPacket, err := registerWithPendingHandshakeCapabilities(ctrl, newRegistrationPacket(t, regReq), remoteAddr)
+	respPacket, err := registerWithHandshake(ctrl, newRegistrationPacket(t, regReq), remoteAddr, handshake)
 	if err != nil {
-		t.Fatalf("expected registration to proceed after leave cleared pending handshake, got %v", err)
+		t.Fatalf("expected registration with no negotiated capabilities, got %v", err)
 	}
 	var regResp pb.RegistrationResponse
 	if err := proto.Unmarshal(respPacket.Payload, &regResp); err != nil {
@@ -2453,7 +2418,7 @@ func TestLeaveByRemoteAddrClearsPendingHandshakeCapabilities(t *testing.T) {
 		t.Fatalf("expected client info for virtual ip %v", util.Uint32ToIP(regResp.GetVirtualIp()))
 	}
 	if len(clientInfo.Capabilities) != 0 {
-		t.Fatalf("expected cleared pending handshake capabilities to stay empty, got %+v", clientInfo.Capabilities)
+		t.Fatalf("expected this session's negotiated capabilities to stay empty, got %+v", clientInfo.Capabilities)
 	}
 }
 
@@ -2483,7 +2448,7 @@ func TestRegistrationRequiresAuthedDeviceWhenTicketIssued(t *testing.T) {
 		t.Fatalf("UMIssueDeviceTicket failed: %v", err)
 	}
 	req := newBaseRegisterReq(deviceID, "node-a")
-	_, err = registerWithPendingHandshakeCapabilities(ctrl, newRegistrationPacket(t, req), handshakeRemote(t, ctrl, &net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 1111}))
+	_, err = registerWithHandshake(ctrl, newRegistrationPacket(t, req), &net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 1111}, testHandshake(t, ctrl))
 	if err == nil {
 		t.Fatalf("expected registration rejected before certification")
 	}
@@ -4356,18 +4321,7 @@ func mustRegister(t *testing.T, ctrl *Controller, req *pb.RegistrationRequest, r
 		req.DevicePubKey = append([]byte(nil), pub...)
 	}
 	ensureAuthed(t, ctrl, req.GetToken(), req.GetDeviceId(), req.GetDevicePubKey())
-	var nonce []byte
-	remoteAddr, nonce = handshakeRemoteWithNonce(t, ctrl, remoteAddr)
-	pub, priv := testDeviceKeypair(req.GetDeviceId())
-	if bytes.Equal(req.GetDevicePubKey(), pub) {
-		signRegistrationRequestWithKey(req, nonce, priv)
-	}
-	respPacket, _, _, err := ctrl.HandleRegistrationPacketWithSession(
-		newRegistrationPacket(t, req),
-		remoteAddr,
-		ctrl.pendingHandshakeCapabilities(remoteAddr),
-		nonce,
-	)
+	respPacket, err := registerWithHandshake(ctrl, newRegistrationPacket(t, req), remoteAddr, testHandshake(t, ctrl))
 	if err != nil {
 		t.Fatalf("HandleRegistrationPacket failed: %v", err)
 	}
@@ -4398,14 +4352,8 @@ func mustRegister(t *testing.T, ctrl *Controller, req *pb.RegistrationRequest, r
 	return &resp
 }
 
-func registerWithPendingHandshakeCapabilities(ctrl *Controller, request *protocol.Packet, remoteAddr net.Addr) (*protocol.Packet, error) {
-	respPacket, _, err := registerWithPendingHandshakeCapabilitiesAndVirtualIP(ctrl, request, remoteAddr)
-	return respPacket, err
-}
-
-func registerWithPendingHandshakeCapabilitiesAndVirtualIP(ctrl *Controller, request *protocol.Packet, remoteAddr net.Addr) (*protocol.Packet, uint32, error) {
-	nonce := make([]byte, registrationNonceLen)
-	copy(nonce, []byte("test-session-nonce-1234567890123"))
+func registerWithHandshake(ctrl *Controller, request *protocol.Packet, remoteAddr net.Addr, handshake *pb.HandshakeResponse) (*protocol.Packet, error) {
+	nonce := handshake.GetRegistrationNonce()
 	var req pb.RegistrationRequest
 	if err := proto.Unmarshal(request.Payload, &req); err == nil {
 		pub, priv := testDeviceKeypair(req.GetDeviceId())
@@ -4418,26 +4366,23 @@ func registerWithPendingHandshakeCapabilitiesAndVirtualIP(ctrl *Controller, requ
 			}
 		}
 	}
-	respPacket, virtualIP, _, err := ctrl.HandleRegistrationPacketWithSession(
+	respPacket, _, _, err := ctrl.HandleRegistrationPacketWithSession(
 		request,
 		remoteAddr,
-		ctrl.pendingHandshakeCapabilities(remoteAddr),
+		handshake.GetCapabilities(),
 		nonce,
 	)
-	return respPacket, virtualIP, err
+	return respPacket, err
 }
 
-func handshakeRemote(t *testing.T, ctrl *Controller, remoteAddr net.Addr) net.Addr {
+func testHandshake(t *testing.T, ctrl *Controller, capabilities ...string) *pb.HandshakeResponse {
 	t.Helper()
-	addr, _ := handshakeRemoteWithNonce(t, ctrl, remoteAddr)
-	return addr
-}
-
-func handshakeRemoteWithNonce(t *testing.T, ctrl *Controller, remoteAddr net.Addr) (net.Addr, []byte) {
-	t.Helper()
+	if len(capabilities) == 0 {
+		capabilities = []string{"udp_endpoint_report_v1", "punch_coord_v1", "gateway_ticket_v1"}
+	}
 	req := &pb.HandshakeRequest{
 		Version:      "test-client",
-		Capabilities: []string{"udp_endpoint_report_v1", "punch_coord_v1", "gateway_ticket_v1"},
+		Capabilities: capabilities,
 	}
 	payload, err := proto.Marshal(req)
 	if err != nil {
@@ -4449,7 +4394,7 @@ func handshakeRemoteWithNonce(t *testing.T, ctrl *Controller, remoteAddr net.Add
 		SrcIP:    net.ParseIP("10.26.0.2"),
 		DstIP:    net.ParseIP("0.0.0.1"),
 		Payload:  payload,
-	}, remoteAddr)
+	})
 	if err != nil {
 		t.Fatalf("HandleHandshakePacket failed: %v", err)
 	}
@@ -4457,7 +4402,7 @@ func handshakeRemoteWithNonce(t *testing.T, ctrl *Controller, remoteAddr net.Add
 	if err := proto.Unmarshal(respPacket.Payload, &resp); err != nil {
 		t.Fatalf("unmarshal handshake response failed: %v", err)
 	}
-	return remoteAddr, append([]byte(nil), resp.GetRegistrationNonce()...)
+	return &resp
 }
 
 func randomGatewayNonce(t *testing.T) []byte {
@@ -4608,7 +4553,7 @@ func TestRegistrationProofRejectsSpoofingTamperingAndReplay(t *testing.T) {
 	victimPub, victimPriv := testDeviceKeypair("dev-victim")
 
 	attackerAddr := &net.UDPAddr{IP: net.ParseIP("9.9.9.9"), Port: 9090}
-	_, attackerNonce := handshakeRemoteWithNonce(t, ctrl, attackerAddr)
+	attackerNonce := testHandshake(t, ctrl).GetRegistrationNonce()
 	if len(attackerNonce) != registrationNonceLen {
 		t.Fatalf("expected 32-byte registration nonce, got %d", len(attackerNonce))
 	}
@@ -4730,7 +4675,7 @@ func TestRegistrationProofRolloutCompatibilityMode(t *testing.T) {
 	legacyReq := newBaseRegisterReq("dev-legacy", "node-legacy")
 	ensureAuthed(t, ctrl, legacyReq.GetToken(), legacyReq.GetDeviceId(), legacyReq.GetDevicePubKey())
 	remoteAddr := &net.UDPAddr{IP: net.ParseIP("1.1.1.60"), Port: 6060}
-	_, nonce := handshakeRemoteWithNonce(t, ctrl, remoteAddr)
+	nonce := testHandshake(t, ctrl).GetRegistrationNonce()
 
 	// Legacy unsigned registration is temporarily allowed when require_registration_proof=false.
 	if _, _, _, err := ctrl.HandleRegistrationPacketWithSession(

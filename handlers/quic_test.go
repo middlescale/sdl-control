@@ -414,7 +414,7 @@ func registerTestDeviceDirect(t *testing.T, ctrl *control.Controller, deviceID, 
 		DstIP:     net.IPv4(10, 26, 0, 1),
 		Payload:   mustMarshalProto(t, &pb.HandshakeRequest{Version: "test", Capabilities: []string{"udp_endpoint_report_v1"}}),
 	}
-	hsRespPkt, err := ctrl.HandleHandshakePacket(hsReq, remoteAddr)
+	hsRespPkt, err := ctrl.HandleHandshakePacket(hsReq)
 	if err != nil {
 		t.Fatalf("HandleHandshakePacket failed: %v", err)
 	}

@@ -26,11 +26,9 @@ type Controller struct {
 	gs      *JSONGatewayStore
 	pgStore *store.Store
 	cfg     *config.Config
-	mu      sync.Mutex
 
 	authChallengeMu sync.Mutex
 	authChallenges  map[string]deviceAuthChallengeState
-	handshakeCaps   map[string][]string
 
 	gatewayMu               sync.RWMutex
 	gatewayNodes            map[string]GatewayNodeInfo
@@ -208,7 +206,6 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		gs:                       gatewayStore,
 		cfg:                      cfg,
 		authChallenges:           make(map[string]deviceAuthChallengeState),
-		handshakeCaps:            make(map[string][]string),
 		gatewayNodes:             make(map[string]GatewayNodeInfo),
 		gatewayAllow:             gatewayAllow,
 		gatewaySeen:              make(map[string]GatewayNodeInfo),

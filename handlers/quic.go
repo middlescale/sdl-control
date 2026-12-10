@@ -429,7 +429,7 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 
 				switch packet.AppProto {
 				case protocol.AppProtoHandshakeRequest:
-					respPacket, err = ctrl.HandleHandshakePacket(packet, remoteAddr)
+					respPacket, err = ctrl.HandleHandshakePacket(packet)
 					if err != nil {
 						log.Errorf("HandleHandshakePacket error: %v", err)
 						continue
