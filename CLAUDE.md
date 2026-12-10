@@ -14,7 +14,7 @@ The sdl-control project is a Go reimplementation of the control plane for the VN
 ### Core Components
 - `main.go`: Service startup entry point, handles configuration loading, TLS initialization, and QUIC server startup
 - `config/`: Configuration definitions and default configuration files
-- `handlers/`: QUIC, WebSocket, and status interface handlers
+- `handlers/`: QUIC, HTTP/3, admin, and status interface handlers
 - `control/`: Core logic for handshake, registration, virtual IP allocation
 - `protocol/` & `proto/`: Protocol definitions and protobuf-generated code
 
@@ -61,7 +61,6 @@ go test -v ./control          # Run tests with verbose output
 ## Code Structure
 
 ### Package Dependencies
-- `github.com/gorilla/websocket` - WebSocket communication
 - `github.com/quic-go/quic-go` - QUIC protocol implementation
 - `golang.org/x/crypto` - Cryptographic utilities
 - `google.golang.org/protobuf` - Protocol buffer support
