@@ -796,6 +796,9 @@ func (c *Controller) HandleRefreshGatewayGrantPacket(request *protocol.Packet) (
 }
 
 func (c *Controller) HandleRefreshGatewayGrantPacketInNetwork(request *protocol.Packet, networkKey string) (*protocol.Packet, error) {
+	if strings.TrimSpace(networkKey) == "" {
+		return nil, fmt.Errorf("refresh gateway grant requires an authenticated network")
+	}
 	var req pb.RefreshGatewayGrantRequest
 	if err := proto.Unmarshal(request.Payload, &req); err != nil {
 		return nil, err
@@ -811,11 +814,6 @@ func (c *Controller) HandleRefreshGatewayGrantPacketInNetwork(request *protocol.
 	}
 	if !c.clientOwnsVirtualIPInNetwork(networkKey, req.GetVirtualIp(), req.GetDeviceId()) {
 		return nil, fmt.Errorf("refresh gateway grant device mismatch")
-	}
-	if strings.TrimSpace(networkKey) == "" {
-		if client, ok := c.nc.FindClientByVirtualIP(req.GetVirtualIp()); ok {
-			networkKey = clientNetworkKey(client, "")
-		}
 	}
 
 	resp := &pb.RefreshGatewayGrantResponse{

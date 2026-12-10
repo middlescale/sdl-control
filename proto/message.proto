@@ -144,6 +144,7 @@ message GatewayTicketClaims {
     int64 expire_unix_ms = 10;
     uint32 lease_cap_secs = 11;
     uint32 grace_cap_secs = 12;
+    string network_key = 13;
 }
 message SignedGatewayTicket {
     string alg = 1;

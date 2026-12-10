@@ -2598,11 +2598,23 @@ func TestGatewayReportAndRegistrationGrant(t *testing.T) {
 	if err := proto.Unmarshal(grant.GetTicket(), &ticket); err != nil {
 		t.Fatalf("unmarshal signed gateway ticket failed: %v", err)
 	}
-	if ticket.GetAlg() != "hmac-sha256" {
+	if ticket.GetAlg() != scopedGatewayTicketAlgorithm {
 		t.Fatalf("unexpected ticket alg: %s", ticket.GetAlg())
 	}
 	if !verifyHMACTicketSignature(testGatewayTicketSecret, &ticket) {
 		t.Fatalf("expected HMAC-signed gateway ticket")
+	}
+	var claims pb.GatewayTicketClaims
+	if err := proto.Unmarshal(ticket.GetClaims(), &claims); err != nil {
+		t.Fatal(err)
+	}
+	if network := claims.GetNetworkKey(); network != "ms.net" {
+		t.Fatalf("signed ticket network = %q", network)
+	}
+	legacyMAC := hmac.New(sha256.New, []byte(testGatewayTicketSecret))
+	_, _ = legacyMAC.Write(ticket.GetClaims())
+	if hmac.Equal(legacyMAC.Sum(nil), ticket.GetSignature()) {
+		t.Fatal("scoped ticket signature is accepted by the legacy verifier")
 	}
 }
 
@@ -3725,14 +3737,15 @@ func TestRefreshGatewayGrantPacketReusesSessionWhenMatched(t *testing.T) {
 		t.Fatalf("marshal refresh gateway grant request failed: %v", err)
 	}
 	respPacket, err := ctrl.HandleRefreshGatewayGrantPacket(&protocol.Packet{
-		Ver:       protocol.V3,
-		Proto:     protocol.ProtocolService,
-		AppProto:  protocol.AppProtoRefreshGatewayGrantRequest,
-		SourceTTL: protocol.MAX_TTL,
-		TTL:       protocol.MAX_TTL,
-		SrcIP:     util.Uint32ToIP(regResp.GetVirtualIp()),
-		DstIP:     util.Uint32ToIP(regResp.GetVirtualGateway()),
-		Payload:   payload,
+		RouteNetworkKey: regReq.GetToken(),
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoRefreshGatewayGrantRequest,
+		SourceTTL:       protocol.MAX_TTL,
+		TTL:             protocol.MAX_TTL,
+		SrcIP:           util.Uint32ToIP(regResp.GetVirtualIp()),
+		DstIP:           util.Uint32ToIP(regResp.GetVirtualGateway()),
+		Payload:         payload,
 	})
 	if err != nil {
 		t.Fatalf("HandleRefreshGatewayGrantPacket failed: %v", err)
@@ -3794,14 +3807,15 @@ func TestRefreshGatewayGrantPacketReusesAllGatewaySessionsWhenOneSessionMatches(
 		t.Fatalf("marshal refresh gateway grant request failed: %v", err)
 	}
 	respPacket, err := ctrl.HandleRefreshGatewayGrantPacket(&protocol.Packet{
-		Ver:       protocol.V3,
-		Proto:     protocol.ProtocolService,
-		AppProto:  protocol.AppProtoRefreshGatewayGrantRequest,
-		SourceTTL: protocol.MAX_TTL,
-		TTL:       protocol.MAX_TTL,
-		SrcIP:     util.Uint32ToIP(regResp.GetVirtualIp()),
-		DstIP:     util.Uint32ToIP(regResp.GetVirtualGateway()),
-		Payload:   payload,
+		RouteNetworkKey: regReq.GetToken(),
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoRefreshGatewayGrantRequest,
+		SourceTTL:       protocol.MAX_TTL,
+		TTL:             protocol.MAX_TTL,
+		SrcIP:           util.Uint32ToIP(regResp.GetVirtualIp()),
+		DstIP:           util.Uint32ToIP(regResp.GetVirtualGateway()),
+		Payload:         payload,
 	})
 	if err != nil {
 		t.Fatalf("HandleRefreshGatewayGrantPacket failed: %v", err)
@@ -3851,14 +3865,15 @@ func TestRefreshGatewayGrantPacketForceReissueRotatesSession(t *testing.T) {
 		t.Fatalf("marshal refresh gateway grant request failed: %v", err)
 	}
 	respPacket, err := ctrl.HandleRefreshGatewayGrantPacket(&protocol.Packet{
-		Ver:       protocol.V3,
-		Proto:     protocol.ProtocolService,
-		AppProto:  protocol.AppProtoRefreshGatewayGrantRequest,
-		SourceTTL: protocol.MAX_TTL,
-		TTL:       protocol.MAX_TTL,
-		SrcIP:     util.Uint32ToIP(regResp.GetVirtualIp()),
-		DstIP:     util.Uint32ToIP(regResp.GetVirtualGateway()),
-		Payload:   payload,
+		RouteNetworkKey: regReq.GetToken(),
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoRefreshGatewayGrantRequest,
+		SourceTTL:       protocol.MAX_TTL,
+		TTL:             protocol.MAX_TTL,
+		SrcIP:           util.Uint32ToIP(regResp.GetVirtualIp()),
+		DstIP:           util.Uint32ToIP(regResp.GetVirtualGateway()),
+		Payload:         payload,
 	})
 	if err != nil {
 		t.Fatalf("HandleRefreshGatewayGrantPacket failed: %v", err)
@@ -3909,14 +3924,15 @@ func TestRefreshGatewayGrantPacketClearsStalePolicy(t *testing.T) {
 		t.Fatalf("marshal refresh gateway grant request failed: %v", err)
 	}
 	respPacket, err := ctrl.HandleRefreshGatewayGrantPacket(&protocol.Packet{
-		Ver:       protocol.V3,
-		Proto:     protocol.ProtocolService,
-		AppProto:  protocol.AppProtoRefreshGatewayGrantRequest,
-		SourceTTL: protocol.MAX_TTL,
-		TTL:       protocol.MAX_TTL,
-		SrcIP:     util.Uint32ToIP(regResp.GetVirtualIp()),
-		DstIP:     util.Uint32ToIP(regResp.GetVirtualGateway()),
-		Payload:   payload,
+		RouteNetworkKey: regReq.GetToken(),
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoRefreshGatewayGrantRequest,
+		SourceTTL:       protocol.MAX_TTL,
+		TTL:             protocol.MAX_TTL,
+		SrcIP:           util.Uint32ToIP(regResp.GetVirtualIp()),
+		DstIP:           util.Uint32ToIP(regResp.GetVirtualGateway()),
+		Payload:         payload,
 	})
 	if err != nil {
 		t.Fatalf("HandleRefreshGatewayGrantPacket failed: %v", err)
@@ -4478,8 +4494,18 @@ func signGatewayReportForTest(t *testing.T, secret string, report *pb.GatewayRep
 	report.Signature = mac.Sum(nil)
 }
 
+func TestGatewayGrantRefreshRequiresAuthenticatedNetwork(t *testing.T) {
+	ctrl := newTestController(t)
+	defer ctrl.Stop()
+	_, err := ctrl.HandleRefreshGatewayGrantPacket(&protocol.Packet{})
+	if err == nil || !strings.Contains(err.Error(), "requires an authenticated network") {
+		t.Fatalf("expected missing network error, got %v", err)
+	}
+}
+
 func verifyHMACTicketSignature(secret string, ticket *pb.SignedGatewayTicket) bool {
 	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(scopedGatewayTicketAlgorithm + "\x00"))
 	if _, err := mac.Write(ticket.GetClaims()); err != nil {
 		return false
 	}

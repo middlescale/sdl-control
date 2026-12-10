@@ -477,6 +477,7 @@ func (c *Controller) gatewayAccessGrantForNodeLocked(
 		sessionID = opts.lastSessionID
 	}
 	grant := c.buildGatewayAccessGrantForNode(
+		networkKey,
 		virtualIP,
 		deviceID,
 		node,
@@ -570,6 +571,7 @@ func (c *Controller) deleteGatewayGrantCacheForGatewayLocked(gatewayID string) {
 }
 
 func (c *Controller) buildGatewayAccessGrantForNode(
+	networkKey string,
 	virtualIP uint32,
 	deviceID string,
 	node GatewayNodeInfo,
@@ -582,6 +584,7 @@ func (c *Controller) buildGatewayAccessGrantForNode(
 ) *pb.GatewayAccessGrant {
 	ticket, err := newGatewayTicket(
 		c.cfg.GatewayTicketSecret,
+		networkKey,
 		deviceID,
 		virtualIP,
 		sessionID,
@@ -861,8 +864,11 @@ func gatewayServerName(endpoint string) string {
 	return host
 }
 
+const scopedGatewayTicketAlgorithm = "hmac-sha256-network-v1"
+
 func newGatewayTicket(
 	secret string,
+	networkKey string,
 	deviceID string,
 	virtualIP uint32,
 	sessionID uint64,
@@ -873,6 +879,9 @@ func newGatewayTicket(
 	leaseCapSecs uint32,
 	graceCapSecs uint32,
 ) ([]byte, error) {
+	if strings.TrimSpace(networkKey) == "" {
+		return nil, fmt.Errorf("gateway ticket network key is required")
+	}
 	buf := make([]byte, 12)
 	if _, err := rand.Read(buf); err != nil {
 		return nil, err
@@ -880,6 +889,7 @@ func newGatewayTicket(
 	nowMs := time.Now().UnixMilli()
 	claims := &pb.GatewayTicketClaims{
 		TicketId:        fmt.Sprintf("%x", buf),
+		NetworkKey:      networkKey,
 		DeviceId:        deviceID,
 		VirtualIp:       virtualIP,
 		SessionId:       sessionID,
@@ -900,11 +910,13 @@ func newGatewayTicket(
 		return nil, fmt.Errorf("gateway ticket secret is required")
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
+	// An old gateway must not accept this signature even if Alg is rewritten.
+	_, _ = mac.Write([]byte(scopedGatewayTicketAlgorithm + "\x00"))
 	if _, err := mac.Write(claimsBytes); err != nil {
 		return nil, err
 	}
 	ticket := &pb.SignedGatewayTicket{
-		Alg:       "hmac-sha256",
+		Alg:       scopedGatewayTicketAlgorithm,
 		Claims:    claimsBytes,
 		Signature: mac.Sum(nil),
 	}
