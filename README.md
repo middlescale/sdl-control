@@ -252,6 +252,12 @@ For an off-host `sdl-www`, terminate TLS in a reverse proxy and keep the plainte
 
 JSON POST bodies are limited to 1 MiB. Admin HTTP debug operations accept `timeout_sec` up to 30 seconds; this does not change Unix socket behavior.
 
+### Private WWW User API
+
+With PostgreSQL enabled, set `WWW_USER_API_ADDR`, `WWW_USER_API_ALLOWED_IP` (the WWW host's private IPv4 address), and `WWW_USER_API_TOKEN` (a separate random token, at least 32 characters) to enable the account API. It is served on a dedicated listener, not on the public Control or Admin HTTP listener. It checks the TCP source address without trusting forwarded headers. Bind the published port to the Control host's private IP and allow only the WWW host in the firewall/security group. This plaintext listener is for an isolated private network only.
+
+`GET /www/v1/ready` checks access to the existing account tables. The authenticated JSON POST routes are `/www/v1/lookup`, `/www/v1/account`, `/www/v1/register`, and `/www/v1/provision`. WWW verifies OAuth before calling the API; the API never accepts a caller-selected SDL identity or group for a new account. The existing PostgreSQL tables and account IDs stay in place during rollout.
+
 ## Gateway Model
 
 Gateway reports and grants are channel-aware.

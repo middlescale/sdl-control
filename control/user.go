@@ -185,6 +185,7 @@ func (m *UserManager) CreateUserWithID(userID string, domain string, group strin
 			policy.UpdatedAt = time.Now()
 			m.policies[userID] = policy
 			if err := m.saveLocked(); err != nil {
+				delete(m.policies, userID)
 				return UMUser{}, err
 			}
 		}
@@ -194,9 +195,16 @@ func (m *UserManager) CreateUserWithID(userID string, domain string, group strin
 	policy := m.generateBasicPolicyLocked(userID)
 	policy.GroupName = normalizedGroup
 	policy.UpdatedAt = time.Now()
+	previousPolicy, hadPolicy := m.policies[userID]
 	m.policies[userID] = policy
 	err = m.saveLocked()
 	if err != nil {
+		delete(m.users, userID)
+		if hadPolicy {
+			m.policies[userID] = previousPolicy
+		} else {
+			delete(m.policies, userID)
+		}
 		return UMUser{}, err
 	}
 	return user, nil

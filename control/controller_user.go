@@ -1,11 +1,29 @@
 package control
 
 import (
+	"context"
 	"fmt"
 	"sdl-control/control/store"
 	"strings"
 	"time"
 )
+
+// ProvisionWebAccount can retry after a partial failure: the stored SDL ID is
+// stable and UMCreateUserWithID reuses an existing user in the same domain.
+func (c *Controller) ProvisionWebAccount(ctx context.Context, id string) (*store.WebAccount, error) {
+	a, err := c.pgStore.GetWebAccount(ctx, id)
+	if err != nil || a.ProvisionStatus == store.WebAccountProvisioned {
+		return a, err
+	}
+	if _, err := c.UMCreateUserWithID(a.SDLUserID, a.Group, a.Domain); err != nil {
+		return nil, err
+	}
+	if err := c.pgStore.MarkWebAccountProvisioned(ctx, id); err != nil {
+		return nil, err
+	}
+	a.ProvisionStatus = store.WebAccountProvisioned
+	return a, nil
+}
 
 func (c *Controller) UMCreateUser(name string, domain ...string) (UMUser, error) {
 	selectedDomain := ""

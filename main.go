@@ -210,6 +210,17 @@ func main() {
 			log.Fatalf("start admin http server failed: %v", err)
 		}
 	}
+	wwwAPIAddr := strings.TrimSpace(os.Getenv("WWW_USER_API_ADDR"))
+	wwwAPIToken := strings.TrimSpace(os.Getenv("WWW_USER_API_TOKEN"))
+	wwwAllowedIP := strings.TrimSpace(os.Getenv("WWW_USER_API_ALLOWED_IP"))
+	if wwwAPIAddr != "" || wwwAPIToken != "" || wwwAllowedIP != "" {
+		if wwwAPIAddr == "" || pgStore == nil || wwwAPIToken == strings.TrimSpace(adminHTTPToken) {
+			log.Fatal("WWW User API requires WWW_USER_API_ADDR, PostgreSQL, and a token distinct from the Admin API token")
+		}
+		if err := handlers.StartWWWUserHTTPServer(ctx, pgStore, ctrl.ProvisionWebAccount, wwwAPIAddr, wwwAllowedIP, wwwAPIToken); err != nil {
+			log.Fatalf("start WWW User API: %v", err)
+		}
+	}
 	if autocertHTTPHandler != nil {
 		if err := handlers.StartHTTPServer(ctx, autocertHTTPAddr, autocertHTTPHandler); err != nil {
 			log.Fatalf("start autocert http challenge server failed: %v", err)
