@@ -14,6 +14,44 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+type debugPendingTarget struct {
+	NetworkKey string
+	DeviceID   string
+	VirtualIP  string
+}
+
+func (t debugPendingTarget) matches(networkKey, deviceID, virtualIP string) bool {
+	if t.NetworkKey != "" && strings.TrimSpace(networkKey) != t.NetworkKey {
+		return false
+	}
+	if t.VirtualIP != "" && strings.TrimSpace(virtualIP) != t.VirtualIP {
+		return false
+	}
+	if t.DeviceID != "" && strings.TrimSpace(deviceID) != t.DeviceID {
+		return false
+	}
+	return true
+}
+
+type pendingDebugCollectEntry struct {
+	target  debugPendingTarget
+	claimed bool
+	ch      chan DebugCollectResult
+}
+
+type pendingDebugWatchStartEntry struct {
+	target  debugPendingTarget
+	claimed bool
+	ch      chan DebugWatchStartResult
+}
+
+type pendingDebugWatchStopEntry struct {
+	target  debugPendingTarget
+	watchID uint64
+	claimed bool
+	ch      chan DebugWatchStopResult
+}
+
 type DebugCollectResult struct {
 	RequestID         uint64
 	UserID            string
@@ -31,7 +69,12 @@ func (c *Controller) PrepareDebugCollectByName(name, userID, group string, secti
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	requestID, waiter := c.newDebugCollectWaiter()
+	target := debugPendingTarget{
+		NetworkKey: strings.TrimSpace(networkKey),
+		DeviceID:   strings.TrimSpace(match.DeviceID),
+		VirtualIP:  util.Uint32ToIP(ip).String(),
+	}
+	requestID, waiter := c.newDebugCollectWaiter(target)
 	req := &pb.DebugCollectRequest{
 		RequestId: requestID,
 		Sections:  normalizeDebugSections(sections),
@@ -53,25 +96,24 @@ func (c *Controller) PrepareDebugCollectByName(name, userID, group string, secti
 		Payload:         payload,
 		RouteNetworkKey: networkKey,
 	}
-	_ = match
 	return packet, ip, requestID, nil
 }
 
 func (c *Controller) AwaitDebugCollect(requestID uint64, timeout time.Duration) (DebugCollectResult, error) {
 	c.debugMu.Lock()
-	waiter, ok := c.pendingDebugCollect[requestID]
+	entry, ok := c.pendingDebugCollect[requestID]
 	c.debugMu.Unlock()
 	if !ok {
 		return DebugCollectResult{}, fmt.Errorf("debug request %d not found", requestID)
 	}
+	defer c.CancelDebugCollect(requestID)
 	select {
-	case result := <-waiter:
+	case result := <-entry.ch:
 		if result.SnapshotJSON == "" {
 			return DebugCollectResult{}, fmt.Errorf("debug collection returned empty snapshot")
 		}
 		return result, nil
 	case <-time.After(timeout):
-		c.CancelDebugCollect(requestID)
 		return DebugCollectResult{}, fmt.Errorf("debug collection timed out")
 	}
 }
@@ -95,11 +137,32 @@ func (c *Controller) HandleDebugCollectResponse(request *protocol.Packet) error 
 			result.SnapshotJSON = "{\"error\":\"debug collection rejected\"}"
 		}
 	}
-	c.resolveDebugCollect(result)
-	return nil
+	return c.resolveDebugCollect(request.RouteNetworkKey, result)
 }
 
-func (c *Controller) resolveDebugCollect(result DebugCollectResult) {
+func (c *Controller) resolveDebugCollect(networkKey string, result DebugCollectResult) error {
+	c.debugMu.Lock()
+	entry, ok := c.pendingDebugCollect[result.RequestID]
+	if !ok || entry.claimed {
+		c.debugMu.Unlock()
+		return fmt.Errorf("unexpected debug collect response for request_id=%d", result.RequestID)
+	}
+	if !entry.target.matches(networkKey, result.DeviceID, result.VirtualIP) {
+		c.debugMu.Unlock()
+		return fmt.Errorf(
+			"debug collect response target mismatch for request_id=%d: expected=(net=%q,dev=%q,ip=%q) got=(net=%q,dev=%q,ip=%q)",
+			result.RequestID,
+			entry.target.NetworkKey,
+			entry.target.DeviceID,
+			entry.target.VirtualIP,
+			strings.TrimSpace(networkKey),
+			result.DeviceID,
+			result.VirtualIP,
+		)
+	}
+	entry.claimed = true
+	c.debugMu.Unlock()
+
 	if c.debugStore != nil && strings.TrimSpace(result.SnapshotJSON) != "" {
 		savedPath, err := c.debugStore.Save(result)
 		if err != nil {
@@ -108,18 +171,13 @@ func (c *Controller) resolveDebugCollect(result DebugCollectResult) {
 			result.SavedPath = savedPath
 		}
 	}
-	c.debugMu.Lock()
-	waiter, ok := c.pendingDebugCollect[result.RequestID]
-	if ok {
-		delete(c.pendingDebugCollect, result.RequestID)
-	}
 	if result.DeviceID != "" {
+		c.debugMu.Lock()
 		c.latestDebugCollect[result.DeviceID] = result
+		c.debugMu.Unlock()
 	}
-	c.debugMu.Unlock()
-	if ok {
-		waiter <- result
-	}
+	entry.ch <- result
+	return nil
 }
 
 func (c *Controller) decorateDebugCollectResult(packet *protocol.Packet, resp *pb.DebugCollectResponse) DebugCollectResult {
@@ -130,7 +188,7 @@ func (c *Controller) decorateDebugCollectResult(packet *protocol.Packet, resp *p
 		VirtualIP:         packet.SrcIP.String(),
 	}
 	ip := util.IpToUint32(packet.SrcIP)
-	c.nc.forEachVirtualNetworkRead("", func(_ string, network *NetworkInfo) bool {
+	c.nc.forEachVirtualNetworkRead(packet.RouteNetworkKey, func(_ string, network *NetworkInfo) bool {
 		client, ok := network.Clients[ip]
 		if !ok {
 			return true
@@ -227,20 +285,23 @@ func (c *Controller) userIDForAuthedDevice(groupName, deviceID string) (string, 
 	return record.UserID, true
 }
 
-func (c *Controller) newDebugCollectWaiter() (uint64, chan DebugCollectResult) {
+func (c *Controller) newDebugCollectWaiter(target debugPendingTarget) (uint64, chan DebugCollectResult) {
 	c.debugMu.Lock()
 	defer c.debugMu.Unlock()
 	c.debugCollectSeq++
 	requestID := c.debugCollectSeq
 	waiter := make(chan DebugCollectResult, 1)
-	c.pendingDebugCollect[requestID] = waiter
+	c.pendingDebugCollect[requestID] = &pendingDebugCollectEntry{
+		target: target,
+		ch:     waiter,
+	}
 	return requestID, waiter
 }
 
 func (c *Controller) finishDebugCollectWaiter(requestID uint64, waiter chan DebugCollectResult) {
 	c.debugMu.Lock()
 	defer c.debugMu.Unlock()
-	if current, ok := c.pendingDebugCollect[requestID]; ok && current == waiter {
+	if current, ok := c.pendingDebugCollect[requestID]; ok && current.ch == waiter {
 		delete(c.pendingDebugCollect, requestID)
 	}
 }

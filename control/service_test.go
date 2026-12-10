@@ -411,10 +411,11 @@ func TestPunchSessionLifecycleHandlers(t *testing.T) {
 		t.Fatalf("marshal punch ack failed: %v", err)
 	}
 	if err := ctrl.HandlePunchAckPacket(&protocol.Packet{
-		Proto:    protocol.ProtocolService,
-		AppProto: protocol.AppProtoPunchAck,
-		SrcIP:    util.Uint32ToIP(dstReg.GetVirtualIp()),
-		Payload:  ackPayload,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoPunchAck,
+		SrcIP:           util.Uint32ToIP(dstReg.GetVirtualIp()),
+		Payload:         ackPayload,
+		RouteNetworkKey: "ms.net",
 	}); err != nil {
 		t.Fatalf("HandlePunchAckPacket failed: %v", err)
 	}
@@ -437,10 +438,11 @@ func TestPunchSessionLifecycleHandlers(t *testing.T) {
 		t.Fatalf("marshal punch result failed: %v", err)
 	}
 	if err := ctrl.HandlePunchResultPacket(&protocol.Packet{
-		Proto:    protocol.ProtocolService,
-		AppProto: protocol.AppProtoPunchResult,
-		SrcIP:    util.Uint32ToIP(dstReg.GetVirtualIp()),
-		Payload:  resultPayload,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoPunchResult,
+		SrcIP:           util.Uint32ToIP(dstReg.GetVirtualIp()),
+		Payload:         resultPayload,
+		RouteNetworkKey: "ms.net",
 	}); err != nil {
 		t.Fatalf("HandlePunchResultPacket failed: %v", err)
 	}
@@ -592,7 +594,7 @@ func TestHandlePunchAckAndResultInitializeSessionMaps(t *testing.T) {
 	dstIP := util.IpToUint32(net.ParseIP("10.26.0.3"))
 	sessionID := uint64(4001)
 	attempt := uint32(1)
-	key := punchSessionKey(sessionID, attempt)
+	key := punchSessionKey("", sessionID, attempt)
 	ctrl.nc.PunchSessions.Set(key, &PunchSession{
 		SessionID:      sessionID,
 		Source:         srcIP,
@@ -1432,7 +1434,7 @@ func TestReconcilePunchSessionsTimeoutMarksFallback(t *testing.T) {
 	defer ctrl.Stop()
 	sessionID := uint64(9001)
 	attempt := uint32(1)
-	key := punchSessionKey(sessionID, attempt)
+	key := punchSessionKey("", sessionID, attempt)
 	ctrl.nc.PunchSessions.Set(key, &PunchSession{
 		SessionID:      sessionID,
 		Source:         util.IpToUint32(net.ParseIP("10.26.0.2")),
@@ -1456,7 +1458,7 @@ func TestReconcilePunchSessionsTimeoutMarksFallback(t *testing.T) {
 	if !session.RelayFallback {
 		t.Fatalf("timeout session should require relay fallback")
 	}
-	pairKey := punchPairKey(session.Source, session.Target)
+	pairKey := punchPairKey(session.NetworkKey, session.Source, session.Target)
 	retry, ok := ctrl.nc.PunchPairRetry.Get(pairKey)
 	if !ok {
 		t.Fatalf("retry state not found after timeout")
@@ -1502,7 +1504,7 @@ func TestBuildPunchStartPacketsFromStatusHonorsRetryPolicy(t *testing.T) {
 	if _, err := ctrl.HandleClientStatusInfoPacket(&protocol.Packet{Proto: protocol.ProtocolService, AppProto: protocol.AppProtoClientStatusInfo, SrcIP: util.Uint32ToIP(dstReg.GetVirtualIp()), Payload: dstPayload}); err != nil {
 		t.Fatalf("update dst status failed: %v", err)
 	}
-	pairKey := punchPairKey(srcReg.GetVirtualIp(), dstReg.GetVirtualIp())
+	pairKey := punchPairKey("ms.net", srcReg.GetVirtualIp(), dstReg.GetVirtualIp())
 	ctrl.nc.PunchPairRetry.Set(pairKey, PunchRetryState{
 		Attempt:           maxPunchAttemptsPerPair,
 		NextAllowedUnixMs: 0,
@@ -1569,7 +1571,7 @@ func TestBuildPunchStartPacketsFromStatusManualRequestBypassesRetryPolicy(t *tes
 	if _, err := ctrl.HandleClientStatusInfoPacket(&protocol.Packet{Proto: protocol.ProtocolService, AppProto: protocol.AppProtoClientStatusInfo, SrcIP: util.Uint32ToIP(dstReg.GetVirtualIp()), Payload: dstPayload}); err != nil {
 		t.Fatalf("update dst status failed: %v", err)
 	}
-	pairKey := punchPairKey(srcReg.GetVirtualIp(), dstReg.GetVirtualIp())
+	pairKey := punchPairKey("ms.net", srcReg.GetVirtualIp(), dstReg.GetVirtualIp())
 	ctrl.nc.PunchPairCooldown.Set(pairKey, struct{}{})
 	ctrl.nc.PunchPairRetry.Set(pairKey, PunchRetryState{
 		Attempt:           maxPunchAttemptsPerPair,
@@ -4750,5 +4752,384 @@ func TestRegistrationProofRolloutCompatibilityMode(t *testing.T) {
 		nonce,
 	); err == nil {
 		t.Fatalf("expected forged registration signature to be rejected even when require_registration_proof=false")
+	}
+}
+
+func TestPunchAckAndResultRejectNonParticipantAndCrossNetwork(t *testing.T) {
+	ctrl := newTestController(t)
+	defer ctrl.Stop()
+
+	sourceIP := util.IpToUint32(net.ParseIP("10.26.0.2"))
+	targetIP := util.IpToUint32(net.ParseIP("10.26.0.3"))
+	bystanderIP := net.ParseIP("10.26.0.4")
+	aliceKey := punchSessionKey("personal:alice@user.ms.net", 9001, 1)
+	bobKey := punchSessionKey("personal:bob@user.ms.net", 9001, 1)
+	if aliceKey == bobKey {
+		t.Fatal("expected punchSessionKey to isolate identical (sessionID, attempt) across different networks")
+	}
+	ctrl.nc.PunchSessions.Set(aliceKey, &PunchSession{
+		SessionID:  9001,
+		NetworkKey: "personal:alice@user.ms.net",
+		Source:     sourceIP,
+		Target:     targetIP,
+		Attempt:    1,
+		State:      PunchSessionScheduled,
+		Ack:        map[uint32]bool{sourceIP: true},
+		Results:    make(map[uint32]*pb.PunchResult),
+	})
+	// Creating a session with the same (sessionID, attempt) in bob's network must not overwrite alice's session.
+	ctrl.nc.PunchSessions.Set(bobKey, &PunchSession{
+		SessionID:  9001,
+		NetworkKey: "personal:bob@user.ms.net",
+		Source:     sourceIP,
+		Target:     targetIP,
+		Attempt:    1,
+		State:      PunchSessionFailed,
+		Ack:        map[uint32]bool{},
+		Results:    make(map[uint32]*pb.PunchResult),
+	})
+
+	// Duplicate PunchRequest in the same network must not overwrite an existing session.
+	devA := mustRegister(t, ctrl, newBaseRegisterReq("dev-punch-a", "punch-a"), &net.UDPAddr{IP: net.ParseIP("1.1.1.81"), Port: 8181})
+	devB := mustRegister(t, ctrl, newBaseRegisterReq("dev-punch-b", "punch-b"), &net.UDPAddr{IP: net.ParseIP("1.1.1.82"), Port: 8282})
+	dupReqPayload, _ := proto.Marshal(&pb.PunchRequest{
+		SessionId: 9002,
+		Source:    devA.GetVirtualIp(),
+		Target:    devB.GetVirtualIp(),
+		Attempt:   1,
+	})
+	dupReqPkt := &protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoPunchRequest,
+		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         dupReqPayload,
+		RouteNetworkKey: "ms.net",
+	}
+	if _, err := ctrl.HandlePunchRequestPacketInNetwork(dupReqPkt, "ms.net"); err != nil {
+		t.Fatalf("first PunchRequest failed: %v", err)
+	}
+	if _, err := ctrl.HandlePunchRequestPacketInNetwork(dupReqPkt, "ms.net"); err == nil {
+		t.Fatal("expected duplicate PunchRequest for existing (network, sessionID, attempt) to be rejected")
+	}
+
+	ackPayload, err := proto.Marshal(&pb.PunchAck{
+		SessionId: 9001,
+		Attempt:   1,
+		Accepted:  false,
+		Reason:    "spoofed failure",
+	})
+	if err != nil {
+		t.Fatalf("marshal PunchAck failed: %v", err)
+	}
+	// Non-participant in the same network must be rejected.
+	if err := ctrl.HandlePunchAckPacket(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoPunchAck,
+		SrcIP:           bystanderIP,
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         ackPayload,
+		RouteNetworkKey: "personal:alice@user.ms.net",
+	}); err == nil {
+		t.Fatal("expected PunchAck from non-participant source to be rejected")
+	}
+	// Same VIP in an unknown/different network must be rejected.
+	if err := ctrl.HandlePunchAckPacket(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoPunchAck,
+		SrcIP:           net.ParseIP("10.26.0.2"),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         ackPayload,
+		RouteNetworkKey: "personal:charlie@user.ms.net",
+	}); err == nil {
+		t.Fatal("expected PunchAck from different network with same VIP to be rejected")
+	}
+
+	resultPayload, err := proto.Marshal(&pb.PunchResult{
+		SessionId: 9001,
+		Attempt:   1,
+		Code:      pb.PunchResultCode_PunchResultTimeout,
+		Reason:    "spoofed timeout",
+	})
+	if err != nil {
+		t.Fatalf("marshal PunchResult failed: %v", err)
+	}
+	if err := ctrl.HandlePunchResultPacket(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoPunchResult,
+		SrcIP:           bystanderIP,
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         resultPayload,
+		RouteNetworkKey: "personal:alice@user.ms.net",
+	}); err == nil {
+		t.Fatal("expected PunchResult from non-participant source to be rejected")
+	}
+	if err := ctrl.HandlePunchResultPacket(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoPunchResult,
+		SrcIP:           net.ParseIP("10.26.0.3"),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         resultPayload,
+		RouteNetworkKey: "personal:charlie@user.ms.net",
+	}); err == nil {
+		t.Fatal("expected PunchResult from different network with same VIP to be rejected")
+	}
+
+	if punchPairKey("personal:alice@user.ms.net", sourceIP, targetIP) == punchPairKey("personal:bob@user.ms.net", sourceIP, targetIP) {
+		t.Fatal("expected punchPairKey to isolate identical VIP pairs across different networks")
+	}
+
+	sess, ok := ctrl.nc.PunchSessions.Get(aliceKey)
+	if !ok {
+		t.Fatal("expected alice punch session to remain present")
+	}
+	if sess.State != PunchSessionScheduled {
+		t.Fatalf("expected alice punch session state to stay PunchSessionScheduled, got %v", sess.State)
+	}
+}
+
+func TestDebugCollectAndWatchBindResponsesToTargetAndNetwork(t *testing.T) {
+	ctrl := newTestController(t)
+	defer ctrl.Stop()
+
+	devA := mustRegister(t, ctrl, newBaseRegisterReq("dev-debug-a", "debug-a"), &net.UDPAddr{IP: net.ParseIP("1.1.1.71"), Port: 7171})
+	devB := mustRegister(t, ctrl, newBaseRegisterReq("dev-debug-b", "debug-b"), &net.UDPAddr{IP: net.ParseIP("1.1.1.72"), Port: 7272})
+	netKey := "ms.net"
+
+	// 1. DebugCollect: reject response from wrong device; response arriving BEFORE Await must succeed; duplicate must fail.
+	_, _, collectReqID, err := ctrl.PrepareDebugCollectByName("debug-a", "", "ms.net", []string{"runtime"})
+	if err != nil {
+		t.Fatalf("PrepareDebugCollectByName failed: %v", err)
+	}
+	spoofCollectPayload, _ := proto.Marshal(&pb.DebugCollectResponse{
+		RequestId:    collectReqID,
+		Ok:           true,
+		SnapshotJson: `{"spoofed":true}`,
+	})
+	if err := ctrl.HandleDebugCollectResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugCollectResponse,
+		SrcIP:           util.Uint32ToIP(devB.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         spoofCollectPayload,
+		RouteNetworkKey: netKey,
+	}); err == nil {
+		t.Fatal("expected DebugCollectResponse from wrong device to be rejected")
+	}
+	realCollectPayload, _ := proto.Marshal(&pb.DebugCollectResponse{
+		RequestId:    collectReqID,
+		Ok:           true,
+		SnapshotJson: `{"real":true}`,
+	})
+	// Handle response BEFORE calling AwaitDebugCollect (verifies no early-response race).
+	if err := ctrl.HandleDebugCollectResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugCollectResponse,
+		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         realCollectPayload,
+		RouteNetworkKey: netKey,
+	}); err != nil {
+		t.Fatalf("expected legitimate DebugCollectResponse from debug-a to succeed, got %v", err)
+	}
+	// Duplicate response before Await must be rejected.
+	if err := ctrl.HandleDebugCollectResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugCollectResponse,
+		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         realCollectPayload,
+		RouteNetworkKey: netKey,
+	}); err == nil {
+		t.Fatal("expected duplicate DebugCollectResponse to be rejected")
+	}
+	collectRes, err := ctrl.AwaitDebugCollect(collectReqID, time.Second)
+	if err != nil || collectRes.SnapshotJSON != `{"real":true}` {
+		t.Fatalf("expected AwaitDebugCollect after early response to succeed, res=%+v err=%v", collectRes, err)
+	}
+
+	// 2. DebugWatchStart: reject unsolicited, wrong device, and wrong watch_id (!= request_id);
+	// response arriving BEFORE AwaitDebugWatchStart must succeed.
+	unsolicitedWatchStart, _ := proto.Marshal(&pb.DebugWatchStartResponse{
+		RequestId: 999999,
+		WatchId:   999999,
+		Ok:        true,
+	})
+	if err := ctrl.HandleDebugWatchStartResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugWatchStartResponse,
+		SrcIP:           util.Uint32ToIP(devB.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         unsolicitedWatchStart,
+		RouteNetworkKey: netKey,
+	}); err == nil {
+		t.Fatal("expected unsolicited DebugWatchStartResponse to be rejected")
+	}
+	ctrl.debugMu.Lock()
+	_, createdUnsolicited := ctrl.activeDebugWatches[999999]
+	ctrl.debugMu.Unlock()
+	if createdUnsolicited {
+		t.Fatal("unsolicited DebugWatchStartResponse must not register an active watch")
+	}
+
+	_, _, watchStartReqID, err := ctrl.PrepareDebugWatchStartByName("debug-a", "", "ms.net", []string{"runtime"}, time.Minute)
+	if err != nil {
+		t.Fatalf("PrepareDebugWatchStartByName failed: %v", err)
+	}
+	wrongDeviceWatchStart, _ := proto.Marshal(&pb.DebugWatchStartResponse{
+		RequestId: watchStartReqID,
+		WatchId:   watchStartReqID,
+		Ok:        true,
+	})
+	if err := ctrl.HandleDebugWatchStartResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugWatchStartResponse,
+		SrcIP:           util.Uint32ToIP(devB.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         wrongDeviceWatchStart,
+		RouteNetworkKey: netKey,
+	}); err == nil {
+		t.Fatal("expected DebugWatchStartResponse from wrong device to be rejected")
+	}
+	wrongWatchIDStart, _ := proto.Marshal(&pb.DebugWatchStartResponse{
+		RequestId: watchStartReqID,
+		WatchId:   watchStartReqID + 100,
+		Ok:        true,
+	})
+	if err := ctrl.HandleDebugWatchStartResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugWatchStartResponse,
+		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         wrongWatchIDStart,
+		RouteNetworkKey: netKey,
+	}); err == nil {
+		t.Fatal("expected DebugWatchStartResponse with mismatched watch_id != request_id to be rejected")
+	}
+	realWatchStart, _ := proto.Marshal(&pb.DebugWatchStartResponse{
+		RequestId: watchStartReqID,
+		WatchId:   watchStartReqID,
+		Ok:        true,
+	})
+	if err := ctrl.HandleDebugWatchStartResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugWatchStartResponse,
+		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         realWatchStart,
+		RouteNetworkKey: netKey,
+	}); err != nil {
+		t.Fatalf("expected legitimate DebugWatchStartResponse to succeed, got %v", err)
+	}
+	watchStartRes, err := ctrl.AwaitDebugWatchStart(watchStartReqID, time.Second)
+	if err != nil || watchStartRes.WatchID != watchStartReqID {
+		t.Fatalf("expected AwaitDebugWatchStart after early response to succeed, res=%+v err=%v", watchStartRes, err)
+	}
+
+	// 3. DebugWatchEvent & Stop: reject mismatched IP, different network, and wrong watch_id;
+	// legitimate Stop arriving BEFORE AwaitDebugWatchStop must succeed.
+	eventPayload, _ := proto.Marshal(&pb.DebugWatchEvent{
+		WatchId:     watchStartReqID,
+		Section:     "runtime",
+		EventType:   "spoofed",
+		PayloadJson: `{"pwn":true}`,
+	})
+	if err := ctrl.HandleDebugWatchEvent(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugWatchEvent,
+		SrcIP:           util.Uint32ToIP(devB.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         eventPayload,
+		RouteNetworkKey: netKey,
+	}); err == nil {
+		t.Fatal("expected DebugWatchEvent from mismatched SrcIP to be rejected")
+	}
+	if err := ctrl.HandleDebugWatchEvent(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugWatchEvent,
+		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         eventPayload,
+		RouteNetworkKey: "personal:other@user.ms.net",
+	}); err == nil {
+		t.Fatal("expected DebugWatchEvent from different network with same VIP to be rejected")
+	}
+
+	_, _, watchStopReqID, err := ctrl.PrepareDebugWatchStopByName("debug-a", "", "ms.net")
+	if err != nil {
+		t.Fatalf("PrepareDebugWatchStopByName failed: %v", err)
+	}
+	wrongWatchIDStop, _ := proto.Marshal(&pb.DebugWatchStopResponse{
+		RequestId: watchStopReqID,
+		WatchId:   watchStartReqID + 999,
+		Ok:        true,
+	})
+	if err := ctrl.HandleDebugWatchStopResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugWatchStopResponse,
+		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         wrongWatchIDStop,
+		RouteNetworkKey: netKey,
+	}); err == nil {
+		t.Fatal("expected DebugWatchStopResponse with wrong watch_id to be rejected")
+	}
+	wrongNetStop, _ := proto.Marshal(&pb.DebugWatchStopResponse{
+		RequestId: watchStopReqID,
+		WatchId:   watchStartReqID,
+		Ok:        true,
+	})
+	if err := ctrl.HandleDebugWatchStopResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugWatchStopResponse,
+		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         wrongNetStop,
+		RouteNetworkKey: "personal:other@user.ms.net",
+	}); err == nil {
+		t.Fatal("expected DebugWatchStopResponse from different network with same VIP to be rejected")
+	}
+	ctrl.debugMu.Lock()
+	_, stillActive := ctrl.activeDebugWatches[watchStartReqID]
+	ctrl.debugMu.Unlock()
+	if !stillActive {
+		t.Fatal("expected active debug watch session to remain active after spoofed stop attempts")
+	}
+
+	realStopPayload, _ := proto.Marshal(&pb.DebugWatchStopResponse{
+		RequestId: watchStopReqID,
+		WatchId:   watchStartReqID,
+		Ok:        true,
+	})
+	if err := ctrl.HandleDebugWatchStopResponse(&protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoDebugWatchStopResponse,
+		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
+		DstIP:           net.ParseIP("10.26.0.1"),
+		Payload:         realStopPayload,
+		RouteNetworkKey: netKey,
+	}); err != nil {
+		t.Fatalf("expected legitimate DebugWatchStopResponse to succeed, got %v", err)
+	}
+	watchStopRes, err := ctrl.AwaitDebugWatchStop(watchStopReqID, time.Second)
+	if err != nil || watchStopRes.WatchID != watchStartReqID {
+		t.Fatalf("expected AwaitDebugWatchStop after early response to succeed, res=%+v err=%v", watchStopRes, err)
 	}
 }

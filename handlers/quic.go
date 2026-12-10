@@ -331,10 +331,44 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 	var sessionCapabilities []string
 	var sessionRegistrationNonce []byte
 	var sessionNetworkKey string
+	var sessionRegistered bool
+	var sessionVirtualIP uint32
+	var sessionDeviceID string
 	sessionWriter := &sessionStream{
 		remoteAddr: remoteAddr.String(),
 		rawWriter:  session,
 		rawCloser:  session,
+	}
+	requireRegisteredSession := func(packet *protocol.Packet, action string) bool {
+		if !sessionRegistered || sessionVirtualIP == 0 {
+			log.Warnf("rejecting %s from unregistered session remoteAddr=%s srcIP=%s", action, remoteAddr.String(), packet.SrcIP)
+			return false
+		}
+		if ipToUint32(packet.SrcIP) != sessionVirtualIP {
+			log.Warnf(
+				"rejecting %s with mismatched srcIP=%s (session virtualIP=%s, device=%s, remoteAddr=%s)",
+				action,
+				packet.SrcIP,
+				util.Uint32ToIP(sessionVirtualIP),
+				sessionDeviceID,
+				remoteAddr.String(),
+			)
+			return false
+		}
+		if !ctrl.IsActiveRegisteredSession(sessionNetworkKey, sessionVirtualIP, sessionDeviceID) {
+			log.Warnf(
+				"rejecting %s for revoked or inactive session (network=%q, virtualIP=%s, device=%s, remoteAddr=%s)",
+				action,
+				sessionNetworkKey,
+				util.Uint32ToIP(sessionVirtualIP),
+				sessionDeviceID,
+				remoteAddr.String(),
+			)
+			sessionRegistered = false
+			quicStreams.unregisterStaleRoute(sessionNetworkKey, sessionVirtualIP, sessionWriter)
+			return false
+		}
+		return true
 	}
 	defer quicStreams.unregisterSession(sessionWriter)
 	defer ctrl.LeaveByRemoteAddr(remoteAddr)
@@ -427,7 +461,17 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 					}
 					// Consume the challenge nonce after a successful registration.
 					sessionRegistrationNonce = nil
-					sessionNetworkKey = networkIdentity.Key()
+					newNetworkKey := networkIdentity.Key()
+					if sessionRegistered && (sessionVirtualIP != virtualIP || sessionNetworkKey != newNetworkKey) {
+						quicStreams.unregisterStaleRoute(sessionNetworkKey, sessionVirtualIP, sessionWriter)
+					}
+					var regReq pb.RegistrationRequest
+					if unmarshalErr := proto.Unmarshal(packet.Payload, &regReq); unmarshalErr == nil {
+						sessionDeviceID = strings.TrimSpace(regReq.GetDeviceId())
+					}
+					sessionRegistered = true
+					sessionVirtualIP = virtualIP
+					sessionNetworkKey = newNetworkKey
 					quicStreams.registerSession(remoteAddr, sessionNetworkKey, virtualIP, sessionWriter)
 					deferredPushPackets, err = ctrl.BuildPushDeviceListPacketsForPeerChangeInNetwork(sessionNetworkKey, virtualIP)
 					if err != nil {
@@ -435,6 +479,9 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 						deferredPushPackets = nil
 					}
 				case protocol.AppProtoPullDeviceList:
+					if !requireRegisteredSession(packet, "PullDeviceList") {
+						continue
+					}
 					respPacket, err = ctrl.HandlePullDeviceListPacketInNetwork(packet, sessionNetworkKey)
 					if err != nil {
 						log.Errorf("HandlePullDeviceListPacket error: %v", err)
@@ -464,18 +511,27 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 						deferredPushPackets = append(deferredPushPackets, gatewayPushPackets...)
 					}
 				case protocol.AppProtoRefreshGatewayGrantRequest:
+					if !requireRegisteredSession(packet, "RefreshGatewayGrant") {
+						continue
+					}
 					respPacket, err = ctrl.HandleRefreshGatewayGrantPacketInNetwork(packet, sessionNetworkKey)
 					if err != nil {
 						log.Errorf("HandleRefreshGatewayGrantPacket error: %v", err)
 						continue
 					}
 				case protocol.AppProtoDNSQueryRequest:
+					if !requireRegisteredSession(packet, "DNSQuery") {
+						continue
+					}
 					respPacket, err = ctrl.HandleDNSQueryPacket(packet)
 					if err != nil {
 						log.Errorf("HandleDNSQueryPacket error: %v", err)
 						continue
 					}
 				case protocol.AppProtoDeviceRenameRequest:
+					if !requireRegisteredSession(packet, "DeviceRename") {
+						continue
+					}
 					respPacket, virtualIP, err = ctrl.HandleDeviceRenamePacket(packet)
 					if err != nil {
 						log.Errorf("HandleDeviceRenamePacket error: %v", err)
@@ -489,6 +545,9 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 						}
 					}
 				case protocol.AppProtoClientStatusInfo:
+					if !requireRegisteredSession(packet, "ClientStatusInfo") {
+						continue
+					}
 					changed, err := ctrl.HandleClientStatusInfoPacketInNetwork(packet, sessionNetworkKey)
 					if err != nil {
 						log.Errorf("HandleClientStatusInfoPacket error: %v", err)
@@ -528,30 +587,45 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 					}
 					continue
 				case protocol.AppProtoDebugCollectResponse:
+					if !requireRegisteredSession(packet, "DebugCollectResponse") {
+						continue
+					}
 					err = ctrl.HandleDebugCollectResponse(packet)
 					if err != nil {
 						log.Errorf("HandleDebugCollectResponse error: %v", err)
 					}
 					continue
 				case protocol.AppProtoDebugWatchStartResponse:
+					if !requireRegisteredSession(packet, "DebugWatchStartResponse") {
+						continue
+					}
 					err = ctrl.HandleDebugWatchStartResponse(packet)
 					if err != nil {
 						log.Errorf("HandleDebugWatchStartResponse error: %v", err)
 					}
 					continue
 				case protocol.AppProtoDebugWatchStopResponse:
+					if !requireRegisteredSession(packet, "DebugWatchStopResponse") {
+						continue
+					}
 					err = ctrl.HandleDebugWatchStopResponse(packet)
 					if err != nil {
 						log.Errorf("HandleDebugWatchStopResponse error: %v", err)
 					}
 					continue
 				case protocol.AppProtoDebugWatchEvent:
+					if !requireRegisteredSession(packet, "DebugWatchEvent") {
+						continue
+					}
 					err = ctrl.HandleDebugWatchEvent(packet)
 					if err != nil {
 						log.Errorf("HandleDebugWatchEvent error: %v", err)
 					}
 					continue
 				case protocol.AppProtoPunchRequest:
+					if !requireRegisteredSession(packet, "PunchRequest") {
+						continue
+					}
 					respPacket, err = ctrl.HandlePunchRequestPacketInNetwork(packet, sessionNetworkKey)
 					if err != nil {
 						log.Errorf("HandlePunchRequestPacket error: %v", err)
@@ -573,12 +647,18 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 						}
 					}
 				case protocol.AppProtoPunchAck:
+					if !requireRegisteredSession(packet, "PunchAck") {
+						continue
+					}
 					err = ctrl.HandlePunchAckPacket(packet)
 					if err != nil {
 						log.Errorf("HandlePunchAckPacket error: %v", err)
 					}
 					continue
 				case protocol.AppProtoPunchResult:
+					if !requireRegisteredSession(packet, "PunchResult") {
+						continue
+					}
 					err = ctrl.HandlePunchResultPacket(packet)
 					if err != nil {
 						log.Errorf("HandlePunchResultPacket error: %v", err)
@@ -605,6 +685,10 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 					}
 				}
 			} else if packet.Proto == protocol.ProtocolControl {
+				if protocol.ControlProtocol(packet.AppProto) == protocol.ControlPing &&
+					!requireRegisteredSession(packet, "ControlPing") {
+					continue
+				}
 				respPacket, err := ctrl.HandleControlPacketInNetwork(packet, remoteAddr, sessionNetworkKey)
 				if err != nil {
 					log.Errorf("HandleControlPacket error: %v", err)

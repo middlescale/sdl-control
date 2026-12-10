@@ -47,9 +47,9 @@ type Controller struct {
 	debugMu                  sync.Mutex
 	debugCollectSeq          uint64
 	debugWatchSeq            uint64
-	pendingDebugCollect      map[uint64]chan DebugCollectResult
-	pendingDebugWatchStart   map[uint64]chan DebugWatchStartResult
-	pendingDebugWatchStop    map[uint64]chan DebugWatchStopResult
+	pendingDebugCollect      map[uint64]*pendingDebugCollectEntry
+	pendingDebugWatchStart   map[uint64]*pendingDebugWatchStartEntry
+	pendingDebugWatchStop    map[uint64]*pendingDebugWatchStopEntry
 	latestDebugCollect       map[string]DebugCollectResult
 	debugStore               *DebugSnapshotStore
 	activeDebugWatches       map[uint64]DebugWatchSession
@@ -208,9 +208,9 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		gatewayNonce:             make(map[string]map[string]int64),
 		gatewayGrantCache:        make(map[string]cachedGatewayGrant),
 		exitNodeApproved:         exitNodeApproved,
-		pendingDebugCollect:      make(map[uint64]chan DebugCollectResult),
-		pendingDebugWatchStart:   make(map[uint64]chan DebugWatchStartResult),
-		pendingDebugWatchStop:    make(map[uint64]chan DebugWatchStopResult),
+		pendingDebugCollect:      make(map[uint64]*pendingDebugCollectEntry),
+		pendingDebugWatchStart:   make(map[uint64]*pendingDebugWatchStartEntry),
+		pendingDebugWatchStop:    make(map[uint64]*pendingDebugWatchStopEntry),
 		latestDebugCollect:       make(map[string]DebugCollectResult),
 		debugStore:               newDebugSnapshotStore(cfg),
 		activeDebugWatches:       make(map[uint64]DebugWatchSession),

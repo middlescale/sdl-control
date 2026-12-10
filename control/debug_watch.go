@@ -48,7 +48,12 @@ func (c *Controller) PrepareDebugWatchStartByName(
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	requestID, waiter := c.newDebugWatchStartWaiter()
+	target := debugPendingTarget{
+		NetworkKey: strings.TrimSpace(networkKey),
+		DeviceID:   strings.TrimSpace(match.DeviceID),
+		VirtualIP:  util.Uint32ToIP(ip).String(),
+	}
+	requestID, waiter := c.newDebugWatchStartWaiter(target)
 	durationSec := uint32(duration / time.Second)
 	if durationSec == 0 {
 		durationSec = 300
@@ -75,25 +80,24 @@ func (c *Controller) PrepareDebugWatchStartByName(
 		Payload:         payload,
 		RouteNetworkKey: networkKey,
 	}
-	_ = match
 	return packet, ip, requestID, nil
 }
 
 func (c *Controller) AwaitDebugWatchStart(requestID uint64, timeout time.Duration) (DebugWatchStartResult, error) {
 	c.debugMu.Lock()
-	waiter, ok := c.pendingDebugWatchStart[requestID]
+	entry, ok := c.pendingDebugWatchStart[requestID]
 	c.debugMu.Unlock()
 	if !ok {
 		return DebugWatchStartResult{}, fmt.Errorf("debug watch start request %d not found", requestID)
 	}
+	defer c.cancelDebugWatchStart(requestID)
 	select {
-	case result := <-waiter:
+	case result := <-entry.ch:
 		if result.WatchID == 0 {
 			return DebugWatchStartResult{}, fmt.Errorf("debug watch returned empty watch id")
 		}
 		return result, nil
 	case <-time.After(timeout):
-		c.cancelDebugWatchStart(requestID)
 		return DebugWatchStartResult{}, fmt.Errorf("debug watch start timed out")
 	}
 }
@@ -103,8 +107,13 @@ func (c *Controller) PrepareDebugWatchStopByName(name, userID, group string) (*p
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	requestID, waiter := c.newDebugWatchStopWaiter()
+	target := debugPendingTarget{
+		NetworkKey: strings.TrimSpace(networkKey),
+		DeviceID:   strings.TrimSpace(match.DeviceID),
+		VirtualIP:  util.Uint32ToIP(ip).String(),
+	}
 	watchID := c.activeDebugWatchIDForDevice(match.DeviceID)
+	requestID, waiter := c.newDebugWatchStopWaiter(target, watchID)
 	req := &pb.DebugWatchStopRequest{
 		RequestId: requestID,
 		WatchId:   watchID,
@@ -131,16 +140,16 @@ func (c *Controller) PrepareDebugWatchStopByName(name, userID, group string) (*p
 
 func (c *Controller) AwaitDebugWatchStop(requestID uint64, timeout time.Duration) (DebugWatchStopResult, error) {
 	c.debugMu.Lock()
-	waiter, ok := c.pendingDebugWatchStop[requestID]
+	entry, ok := c.pendingDebugWatchStop[requestID]
 	c.debugMu.Unlock()
 	if !ok {
 		return DebugWatchStopResult{}, fmt.Errorf("debug watch stop request %d not found", requestID)
 	}
+	defer c.cancelDebugWatchStop(requestID)
 	select {
-	case result := <-waiter:
+	case result := <-entry.ch:
 		return result, nil
 	case <-time.After(timeout):
-		c.cancelDebugWatchStop(requestID)
 		return DebugWatchStopResult{}, fmt.Errorf("debug watch stop timed out")
 	}
 }
@@ -151,9 +160,40 @@ func (c *Controller) HandleDebugWatchStartResponse(packet *protocol.Packet) erro
 		return err
 	}
 	result := c.decorateDebugWatchStartResult(packet, &resp)
+	c.debugMu.Lock()
+	entry, ok := c.pendingDebugWatchStart[result.RequestID]
+	if !ok || entry.claimed {
+		c.debugMu.Unlock()
+		return fmt.Errorf("unexpected debug watch start response for request_id=%d", result.RequestID)
+	}
+	if !entry.target.matches(packet.RouteNetworkKey, result.DeviceID, result.VirtualIP) {
+		c.debugMu.Unlock()
+		return fmt.Errorf(
+			"debug watch start response target mismatch for request_id=%d: expected=(net=%q,dev=%q,ip=%q) got=(net=%q,dev=%q,ip=%q)",
+			result.RequestID,
+			entry.target.NetworkKey,
+			entry.target.DeviceID,
+			entry.target.VirtualIP,
+			strings.TrimSpace(packet.RouteNetworkKey),
+			result.DeviceID,
+			result.VirtualIP,
+		)
+	}
+	if resp.GetOk() && (result.WatchID == 0 || result.WatchID != result.RequestID) {
+		c.debugMu.Unlock()
+		return fmt.Errorf("debug watch start response watch_id mismatch: request_id=%d watch_id=%d", result.RequestID, result.WatchID)
+	}
+	entry.claimed = true
+	c.debugMu.Unlock()
+
 	if resp.GetOk() {
+		networkKey := strings.TrimSpace(packet.RouteNetworkKey)
+		if networkKey == "" {
+			networkKey = entry.target.NetworkKey
+		}
 		session := DebugWatchSession{
 			WatchID:         result.WatchID,
+			NetworkKey:      networkKey,
 			UserID:          result.UserID,
 			Group:           result.Group,
 			Name:            result.Name,
@@ -179,17 +219,11 @@ func (c *Controller) HandleDebugWatchStartResponse(packet *protocol.Packet) erro
 		if session.DeviceID != "" {
 			c.activeDebugWatchByDevice[session.DeviceID] = session.WatchID
 		}
-		waiter, ok := c.pendingDebugWatchStart[result.RequestID]
-		if ok {
-			delete(c.pendingDebugWatchStart, result.RequestID)
-		}
 		c.debugMu.Unlock()
-		if ok {
-			waiter <- result
-		}
+		entry.ch <- result
 		return nil
 	}
-	c.resolveDebugWatchStartFailure(result)
+	entry.ch <- result
 	return nil
 }
 
@@ -199,29 +233,80 @@ func (c *Controller) HandleDebugWatchStopResponse(packet *protocol.Packet) error
 		return err
 	}
 	result := c.decorateDebugWatchStopResult(packet, &resp)
+	packetNet := strings.TrimSpace(packet.RouteNetworkKey)
 	var session DebugWatchSession
 	var okSession bool
+	var entry *pendingDebugWatchStopEntry
+	var hasPending bool
 	c.debugMu.Lock()
+	if result.RequestID != 0 {
+		entry, hasPending = c.pendingDebugWatchStop[result.RequestID]
+		if hasPending {
+			if entry.claimed {
+				c.debugMu.Unlock()
+				return fmt.Errorf("duplicate debug watch stop response for request_id=%d", result.RequestID)
+			}
+			if !entry.target.matches(packetNet, result.DeviceID, result.VirtualIP) {
+				c.debugMu.Unlock()
+				return fmt.Errorf(
+					"debug watch stop response target mismatch for request_id=%d: expected=(net=%q,dev=%q,ip=%q) got=(net=%q,dev=%q,ip=%q)",
+					result.RequestID,
+					entry.target.NetworkKey,
+					entry.target.DeviceID,
+					entry.target.VirtualIP,
+					packetNet,
+					result.DeviceID,
+					result.VirtualIP,
+				)
+			}
+			if entry.watchID != 0 && result.WatchID != entry.watchID {
+				c.debugMu.Unlock()
+				return fmt.Errorf(
+					"debug watch stop response watch_id mismatch for request_id=%d: expected=%d got=%d",
+					result.RequestID,
+					entry.watchID,
+					result.WatchID,
+				)
+			}
+		}
+	}
 	session, okSession = c.activeDebugWatches[result.WatchID]
 	if okSession {
+		if (session.NetworkKey != "" && packetNet != session.NetworkKey) ||
+			(session.VirtualIP != "" && result.VirtualIP != "" && session.VirtualIP != result.VirtualIP) ||
+			(session.DeviceID != "" && result.DeviceID != "" && session.DeviceID != result.DeviceID) {
+			c.debugMu.Unlock()
+			return fmt.Errorf(
+				"debug watch stop source mismatch: watch_id=%d expected=(net=%q,dev=%q,ip=%q) got=(net=%q,dev=%q,ip=%q)",
+				result.WatchID,
+				session.NetworkKey,
+				session.DeviceID,
+				session.VirtualIP,
+				packetNet,
+				result.DeviceID,
+				result.VirtualIP,
+			)
+		}
 		delete(c.activeDebugWatches, result.WatchID)
 		if session.DeviceID != "" {
 			delete(c.activeDebugWatchByDevice, session.DeviceID)
 		}
 	}
-	waiter, ok := c.pendingDebugWatchStop[result.RequestID]
-	if ok {
-		delete(c.pendingDebugWatchStop, result.RequestID)
+	if hasPending {
+		entry.claimed = true
 	}
 	c.debugMu.Unlock()
+	if !okSession && !hasPending {
+		return fmt.Errorf("unexpected debug watch stop response: request_id=%d watch_id=%d", result.RequestID, result.WatchID)
+	}
 	if okSession && c.debugStore != nil {
 		if err := c.debugStore.FinishWatch(session, result.StoppedAtUnixMs); err != nil {
 			log.Warnf("persist debug watch stop failed watch_id=%d err=%v", result.WatchID, err)
 		}
 		result.SavedPath = session.SessionDir
 	}
-	if ok {
-		waiter <- result
+	if hasPending {
+		entry.ch <- result
 	}
 	return nil
 }
@@ -237,6 +322,13 @@ func (c *Controller) HandleDebugWatchEvent(packet *protocol.Packet) error {
 	if !ok {
 		log.Debugf("drop debug watch event for unknown watch_id=%d", event.GetWatchId())
 		return nil
+	}
+	packetNet := strings.TrimSpace(packet.RouteNetworkKey)
+	if session.NetworkKey != "" && packetNet != session.NetworkKey {
+		return fmt.Errorf("debug watch event network mismatch: watch_id=%d expected=%q got=%q", event.GetWatchId(), session.NetworkKey, packetNet)
+	}
+	if session.VirtualIP != "" && packet.SrcIP != nil && packet.SrcIP.String() != session.VirtualIP {
+		return fmt.Errorf("debug watch event source mismatch: watch_id=%d expected=%s got=%s", event.GetWatchId(), session.VirtualIP, packet.SrcIP.String())
 	}
 	payload := json.RawMessage(event.GetPayloadJson())
 	line := map[string]any{
@@ -290,7 +382,7 @@ func (c *Controller) decorateDebugWatchStopResult(packet *protocol.Packet, resp 
 
 func (c *Controller) decorateDebugWatchIdentity(result DebugWatchStartResult, packet *protocol.Packet) DebugWatchStartResult {
 	ip := util.IpToUint32(packet.SrcIP)
-	c.nc.forEachVirtualNetworkRead("", func(_ string, network *NetworkInfo) bool {
+	c.nc.forEachVirtualNetworkRead(packet.RouteNetworkKey, func(_ string, network *NetworkInfo) bool {
 		client, ok := network.Clients[ip]
 		if !ok {
 			return true
@@ -310,32 +402,23 @@ func (c *Controller) decorateDebugWatchIdentity(result DebugWatchStartResult, pa
 	return result
 }
 
-func (c *Controller) resolveDebugWatchStartFailure(result DebugWatchStartResult) {
-	c.debugMu.Lock()
-	waiter, ok := c.pendingDebugWatchStart[result.RequestID]
-	if ok {
-		delete(c.pendingDebugWatchStart, result.RequestID)
-	}
-	c.debugMu.Unlock()
-	if ok {
-		waiter <- result
-	}
-}
-
-func (c *Controller) newDebugWatchStartWaiter() (uint64, chan DebugWatchStartResult) {
+func (c *Controller) newDebugWatchStartWaiter(target debugPendingTarget) (uint64, chan DebugWatchStartResult) {
 	c.debugMu.Lock()
 	defer c.debugMu.Unlock()
 	c.debugWatchSeq++
 	requestID := c.debugWatchSeq
 	waiter := make(chan DebugWatchStartResult, 1)
-	c.pendingDebugWatchStart[requestID] = waiter
+	c.pendingDebugWatchStart[requestID] = &pendingDebugWatchStartEntry{
+		target: target,
+		ch:     waiter,
+	}
 	return requestID, waiter
 }
 
 func (c *Controller) finishDebugWatchStartWaiter(requestID uint64, waiter chan DebugWatchStartResult) {
 	c.debugMu.Lock()
 	defer c.debugMu.Unlock()
-	if current, ok := c.pendingDebugWatchStart[requestID]; ok && current == waiter {
+	if current, ok := c.pendingDebugWatchStart[requestID]; ok && current.ch == waiter {
 		delete(c.pendingDebugWatchStart, requestID)
 	}
 }
@@ -350,20 +433,24 @@ func (c *Controller) CancelDebugWatchStart(requestID uint64) {
 	c.cancelDebugWatchStart(requestID)
 }
 
-func (c *Controller) newDebugWatchStopWaiter() (uint64, chan DebugWatchStopResult) {
+func (c *Controller) newDebugWatchStopWaiter(target debugPendingTarget, watchID uint64) (uint64, chan DebugWatchStopResult) {
 	c.debugMu.Lock()
 	defer c.debugMu.Unlock()
 	c.debugWatchSeq++
 	requestID := c.debugWatchSeq
 	waiter := make(chan DebugWatchStopResult, 1)
-	c.pendingDebugWatchStop[requestID] = waiter
+	c.pendingDebugWatchStop[requestID] = &pendingDebugWatchStopEntry{
+		target:  target,
+		watchID: watchID,
+		ch:      waiter,
+	}
 	return requestID, waiter
 }
 
 func (c *Controller) finishDebugWatchStopWaiter(requestID uint64, waiter chan DebugWatchStopResult) {
 	c.debugMu.Lock()
 	defer c.debugMu.Unlock()
-	if current, ok := c.pendingDebugWatchStop[requestID]; ok && current == waiter {
+	if current, ok := c.pendingDebugWatchStop[requestID]; ok && current.ch == waiter {
 		delete(c.pendingDebugWatchStop, requestID)
 	}
 }

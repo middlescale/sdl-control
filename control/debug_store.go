@@ -18,6 +18,7 @@ type DebugSnapshotStore struct {
 
 type DebugWatchSession struct {
 	WatchID         uint64
+	NetworkKey      string
 	UserID          string
 	Group           string
 	Name            string

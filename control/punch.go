@@ -28,6 +28,7 @@ const (
 
 type PunchSession struct {
 	SessionID       uint64
+	NetworkKey      string
 	Source          uint32
 	Target          uint32
 	Attempt         uint32
@@ -186,7 +187,7 @@ func (c *Controller) BuildPunchStartPacketsFromStatusInNetwork(request *protocol
 				continue
 			}
 			manualTrigger := triggerReason == pb.PunchTriggerReason_PunchTriggerManualRequest
-			pairKey := punchPairKey(srcIP, targetIP)
+			pairKey := punchPairKey(key, srcIP, targetIP)
 			if !manualTrigger {
 				if _, cooling := c.nc.PunchPairCooldown.Get(pairKey); cooling {
 					continue
@@ -227,6 +228,7 @@ func (c *Controller) BuildPunchStartPacketsFromStatusInNetwork(request *protocol
 			selectionPolicy := pb.PunchEndpointSelectionPolicy_PunchEndpointSelectionAll
 			session := &PunchSession{
 				SessionID:       sessionID,
+				NetworkKey:      strings.TrimSpace(key),
 				Source:          srcIP,
 				Target:          targetIP,
 				Attempt:         attempt,
@@ -239,7 +241,10 @@ func (c *Controller) BuildPunchStartPacketsFromStatusInNetwork(request *protocol
 				Ack:             make(map[uint32]bool),
 				Results:         make(map[uint32]*pb.PunchResult),
 			}
-			c.nc.PunchSessions.Set(punchSessionKey(sessionID, attempt), session)
+			for !c.nc.PunchSessions.TrySetIfAbsent(punchSessionKey(key, session.SessionID, attempt), session) {
+				session.SessionID++
+			}
+			sessionID = session.SessionID
 			c.nc.PunchPairCooldown.Set(pairKey, struct{}{})
 			sourceStart := &pb.PunchStart{
 				SessionId:               sessionID,
@@ -379,12 +384,23 @@ func (c *Controller) HandlePunchRequestPacketInNetwork(request *protocol.Packet,
 	if req.GetSessionId() == 0 || req.GetAttempt() == 0 {
 		return nil, fmt.Errorf("invalid punch request, session_id and attempt must be non-zero")
 	}
-	if _, ok := c.nc.FindClientByVirtualIPInNetwork(networkKey, req.GetTarget()); !ok {
+	resolvedNetworkKey := strings.TrimSpace(networkKey)
+	if resolvedNetworkKey == "" {
+		c.nc.forEachVirtualNetworkRead("", func(currentNetworkKey string, network *NetworkInfo) bool {
+			if _, ok := network.Clients[req.GetTarget()]; ok {
+				resolvedNetworkKey = strings.TrimSpace(currentNetworkKey)
+				return false
+			}
+			return true
+		})
+	}
+	if _, ok := c.nc.FindClientByVirtualIPInNetwork(resolvedNetworkKey, req.GetTarget()); !ok {
 		return nil, fmt.Errorf("punch target %s not registered", util.Uint32ToIP(req.GetTarget()))
 	}
 	now := time.Now().Unix()
 	session := &PunchSession{
 		SessionID:       req.GetSessionId(),
+		NetworkKey:      resolvedNetworkKey,
 		Source:          sourceIP,
 		Target:          req.GetTarget(),
 		Attempt:         req.GetAttempt(),
@@ -403,7 +419,9 @@ func (c *Controller) HandlePunchRequestPacketInNetwork(request *protocol.Packet,
 	if session.AttemptBudget == 0 {
 		session.AttemptBudget = maxPunchAttemptsPerPair
 	}
-	c.nc.PunchSessions.Set(punchSessionKey(req.GetSessionId(), req.GetAttempt()), session)
+	if !c.nc.PunchSessions.TrySetIfAbsent(punchSessionKey(resolvedNetworkKey, req.GetSessionId(), req.GetAttempt()), session) {
+		return nil, fmt.Errorf("punch session already exists: %d:%d", req.GetSessionId(), req.GetAttempt())
+	}
 	ack := &pb.PunchAck{
 		SessionId: req.GetSessionId(),
 		Source:    sourceIP,
@@ -517,7 +535,7 @@ func (c *Controller) HandlePunchAckPacket(request *protocol.Packet) error {
 	if err := proto.Unmarshal(request.Payload, &ack); err != nil {
 		return fmt.Errorf("PunchAck unmarshal error: %v", err)
 	}
-	key := punchSessionKey(ack.GetSessionId(), ack.GetAttempt())
+	key := punchSessionKey(request.RouteNetworkKey, ack.GetSessionId(), ack.GetAttempt())
 	session, ok := c.nc.PunchSessions.Get(key)
 	if !ok {
 		return fmt.Errorf("punch session not found: %s", key)
@@ -525,6 +543,12 @@ func (c *Controller) HandlePunchAckPacket(request *protocol.Packet) error {
 	source := util.IpToUint32(request.SrcIP)
 	if ack.GetSource() != 0 && ack.GetSource() != source {
 		return fmt.Errorf("punch ack source mismatch: %d != %d", ack.GetSource(), source)
+	}
+	if session.NetworkKey != "" && strings.TrimSpace(request.RouteNetworkKey) != session.NetworkKey {
+		return fmt.Errorf("punch ack network mismatch for session %s: expected=%q got=%q", key, session.NetworkKey, strings.TrimSpace(request.RouteNetworkKey))
+	}
+	if source != session.Source && source != session.Target {
+		return fmt.Errorf("punch ack source %d is not a participant in session %s", source, key)
 	}
 	if session.Ack == nil {
 		session.Ack = make(map[uint32]bool)
@@ -544,7 +568,7 @@ func (c *Controller) HandlePunchAckPacket(request *protocol.Packet) error {
 		ack.GetReason(),
 	)
 	session.Ack[source] = ack.GetAccepted()
-	pairKey := punchPairKey(session.Source, session.Target)
+	pairKey := punchPairKey(session.NetworkKey, session.Source, session.Target)
 	if !ack.GetAccepted() {
 		session.State = PunchSessionFailed
 		session.LastReason = ack.GetReason()
@@ -568,7 +592,7 @@ func (c *Controller) HandlePunchResultPacket(request *protocol.Packet) error {
 	if err := proto.Unmarshal(request.Payload, &result); err != nil {
 		return fmt.Errorf("PunchResult unmarshal error: %v", err)
 	}
-	key := punchSessionKey(result.GetSessionId(), result.GetAttempt())
+	key := punchSessionKey(request.RouteNetworkKey, result.GetSessionId(), result.GetAttempt())
 	session, ok := c.nc.PunchSessions.Get(key)
 	if !ok {
 		return fmt.Errorf("punch session not found: %s", key)
@@ -576,6 +600,12 @@ func (c *Controller) HandlePunchResultPacket(request *protocol.Packet) error {
 	source := util.IpToUint32(request.SrcIP)
 	if result.GetSource() != 0 && result.GetSource() != source {
 		return fmt.Errorf("punch result source mismatch: %d != %d", result.GetSource(), source)
+	}
+	if session.NetworkKey != "" && strings.TrimSpace(request.RouteNetworkKey) != session.NetworkKey {
+		return fmt.Errorf("punch result network mismatch for session %s: expected=%q got=%q", key, session.NetworkKey, strings.TrimSpace(request.RouteNetworkKey))
+	}
+	if source != session.Source && source != session.Target {
+		return fmt.Errorf("punch result source %d is not a participant in session %s", source, key)
 	}
 	if session.Ack == nil {
 		session.Ack = make(map[uint32]bool)
@@ -610,7 +640,7 @@ func (c *Controller) HandlePunchResultPacket(request *protocol.Packet) error {
 		)
 	}
 	session.Results[source] = &result
-	pairKey := punchPairKey(session.Source, session.Target)
+	pairKey := punchPairKey(session.NetworkKey, session.Source, session.Target)
 	switch result.GetCode() {
 	case pb.PunchResultCode_PunchResultSuccess:
 		session.State = PunchSessionSuccess
@@ -647,7 +677,7 @@ func (c *Controller) ReconcilePunchSessions(nowUnixMs int64) {
 			}
 			session.RelayFallback = true
 			c.nc.PunchSessions.data[key] = session
-			pairKey := punchPairKey(session.Source, session.Target)
+			pairKey := punchPairKey(session.NetworkKey, session.Source, session.Target)
 			c.nc.PunchPairCooldown.Delete(pairKey)
 			c.updatePunchRetryState(pairKey, session.State)
 		}
@@ -701,15 +731,16 @@ func (c *Controller) HandleControlPacketInNetwork(request *protocol.Packet, remo
 	}
 }
 
-func punchSessionKey(sessionID uint64, attempt uint32) string {
-	return fmt.Sprintf("%d:%d", sessionID, attempt)
+func punchSessionKey(networkKey string, sessionID uint64, attempt uint32) string {
+	return fmt.Sprintf("%s|%d:%d", strings.TrimSpace(networkKey), sessionID, attempt)
 }
 
-func punchPairKey(a, b uint32) string {
+func punchPairKey(networkKey string, a, b uint32) string {
+	key := strings.TrimSpace(networkKey)
 	if a < b {
-		return fmt.Sprintf("%d-%d", a, b)
+		return fmt.Sprintf("%s|%d-%d", key, a, b)
 	}
-	return fmt.Sprintf("%d-%d", b, a)
+	return fmt.Sprintf("%s|%d-%d", key, b, a)
 }
 
 func retryBackoffDuration(attempt uint32) time.Duration {

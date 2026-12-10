@@ -366,6 +366,26 @@ func (c *Controller) clearStaleClientStateByDeviceID(authGroup, deviceID string)
 	}
 }
 
+func (c *Controller) IsActiveRegisteredSession(networkKey string, virtualIP uint32, deviceID string) bool {
+	if virtualIP == 0 {
+		return false
+	}
+	trimmedDeviceID := strings.TrimSpace(deviceID)
+	active := false
+	c.nc.forEachVirtualNetworkRead(networkKey, func(_ string, network *NetworkInfo) bool {
+		client, ok := network.Clients[virtualIP]
+		if !ok {
+			return true
+		}
+		if trimmedDeviceID != "" && client.DeviceId != trimmedDeviceID {
+			return false
+		}
+		active = true
+		return false
+	})
+	return active
+}
+
 func (c *Controller) removeAuthedDeviceRuntimeState(records []UMAuthDevice) {
 	if len(records) == 0 {
 		return
