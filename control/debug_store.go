@@ -34,10 +34,56 @@ func NewDebugSnapshotStore(baseDir string, keepPerDevice int) *DebugSnapshotStor
 	if keepPerDevice <= 0 {
 		keepPerDevice = 20
 	}
+	if baseDir = strings.TrimSpace(baseDir); baseDir != "" {
+		baseDir = filepath.Clean(baseDir)
+	}
 	return &DebugSnapshotStore{
 		baseDir:       baseDir,
 		keepPerDevice: keepPerDevice,
 	}
+}
+
+// Protect the existing dedicated debug tree, including inactive snapshots.
+func (s *DebugSnapshotStore) sealExisting() error {
+	if s.baseDir == "." || filepath.Dir(s.baseDir) == s.baseDir {
+		return fmt.Errorf("debug storage requires a dedicated directory")
+	}
+	if _, err := os.Lstat(s.baseDir); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if err := sealPrivateStateDir(s.baseDir); err != nil {
+		return err
+	}
+	return filepath.WalkDir(s.baseDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || path == s.baseDir {
+			return err
+		}
+		if entry.IsDir() {
+			return sealPrivateStateDir(path)
+		}
+		return sealPrivateStateFile(path)
+	})
+}
+
+func (s *DebugSnapshotStore) ensureDir(dir string) error {
+	if s.baseDir == "." || filepath.Dir(s.baseDir) == s.baseDir || filepath.Dir(dir) == dir {
+		return fmt.Errorf("debug storage requires a dedicated directory")
+	}
+	if dir != s.baseDir {
+		if err := s.ensureDir(filepath.Dir(dir)); err != nil {
+			return err
+		}
+	}
+	if dir == s.baseDir {
+		if err := os.MkdirAll(dir, privateStateDirMode); err != nil {
+			return err
+		}
+	} else if err := os.Mkdir(dir, privateStateDirMode); err != nil && !os.IsExist(err) {
+		return err
+	}
+	return sealPrivateStateDir(dir)
 }
 
 func (s *DebugSnapshotStore) Save(result DebugCollectResult) (string, error) {
@@ -56,7 +102,7 @@ func (s *DebugSnapshotStore) Save(result DebugCollectResult) (string, error) {
 			sanitizeDebugPathPart(firstNonEmptyDebug(result.DeviceID, result.VirtualIP), "unknown-device"),
 		),
 	)
-	if err := os.MkdirAll(deviceDir, 0o755); err != nil {
+	if err := s.ensureDir(deviceDir); err != nil {
 		return "", fmt.Errorf("mkdir debug snapshot dir: %w", err)
 	}
 
@@ -70,10 +116,10 @@ func (s *DebugSnapshotStore) Save(result DebugCollectResult) (string, error) {
 		sanitizeDebugPathPart(result.VirtualIP, "unknown-ip"),
 	)
 	filePath := filepath.Join(deviceDir, fileName)
-	if err := writeAtomicFile(filePath, []byte(result.SnapshotJSON)); err != nil {
+	if err := writePrivateAtomicFile(filePath, []byte(result.SnapshotJSON)); err != nil {
 		return "", err
 	}
-	if err := writeAtomicFile(filepath.Join(deviceDir, "latest.json"), []byte(result.SnapshotJSON)); err != nil {
+	if err := writePrivateAtomicFile(filepath.Join(deviceDir, "latest.json"), []byte(result.SnapshotJSON)); err != nil {
 		return "", err
 	}
 	if err := s.pruneDeviceDir(deviceDir); err != nil {
@@ -99,7 +145,7 @@ func (s *DebugSnapshotStore) StartWatch(session DebugWatchSession) (DebugWatchSe
 		),
 	)
 	sessionDir := filepath.Join(deviceDir, fmt.Sprintf("watch-%d", session.WatchID))
-	if err := os.MkdirAll(sessionDir, 0o755); err != nil {
+	if err := s.ensureDir(sessionDir); err != nil {
 		return session, fmt.Errorf("mkdir debug watch dir: %w", err)
 	}
 	session.SessionDir = sessionDir
@@ -116,10 +162,10 @@ func (s *DebugSnapshotStore) StartWatch(session DebugWatchSession) (DebugWatchSe
 		session.StartedAtUnixMs,
 		session.ExpireAtUnixMs,
 	)
-	if err := writeAtomicFile(metadataPath, []byte(metadata)); err != nil {
+	if err := writePrivateAtomicFile(metadataPath, []byte(metadata)); err != nil {
 		return session, err
 	}
-	if err := writeAtomicFile(filepath.Join(sessionDir, "latest-watch.json"), []byte(metadata)); err != nil {
+	if err := writePrivateAtomicFile(filepath.Join(sessionDir, "latest-watch.json"), []byte(metadata)); err != nil {
 		return session, err
 	}
 	if err := s.pruneWatchDeviceDir(deviceDir); err != nil {
@@ -134,7 +180,7 @@ func (s *DebugSnapshotStore) AppendWatchEvent(session DebugWatchSession, line []
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	file, err := os.OpenFile(session.EventsPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	file, err := openPrivateStateFile(session.EventsPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY)
 	if err != nil {
 		return fmt.Errorf("open debug watch events: %w", err)
 	}
@@ -152,7 +198,7 @@ func (s *DebugSnapshotStore) FinishWatch(session DebugWatchSession, stoppedAtUni
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	content := fmt.Sprintf("{\"watch_id\":%d,\"stopped_at_unix_ms\":%d}\n", session.WatchID, stoppedAtUnixMs)
-	return writeAtomicFile(filepath.Join(session.SessionDir, "stopped.json"), []byte(content))
+	return writePrivateAtomicFile(filepath.Join(session.SessionDir, "stopped.json"), []byte(content))
 }
 
 func (s *DebugSnapshotStore) pruneDeviceDir(deviceDir string) error {
@@ -196,17 +242,6 @@ func (s *DebugSnapshotStore) pruneWatchDeviceDir(deviceDir string) error {
 		if err := os.RemoveAll(filepath.Join(deviceDir, removeName)); err != nil {
 			return fmt.Errorf("remove old debug watch %s: %w", removeName, err)
 		}
-	}
-	return nil
-}
-
-func writeAtomicFile(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return fmt.Errorf("write debug snapshot temp file: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		return fmt.Errorf("rename debug snapshot temp file: %w", err)
 	}
 	return nil
 }

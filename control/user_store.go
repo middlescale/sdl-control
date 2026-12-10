@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sync"
 )
 
@@ -36,7 +35,14 @@ func NewJSONUMStore(path string) *JSONUMStore {
 func (s *JSONUMStore) Load() (UMSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := os.ReadFile(s.path)
+	if err := sealPrivateStateFile(s.path + ".tmp"); err != nil && !os.IsNotExist(err) {
+		return UMSnapshot{}, fmt.Errorf("protect legacy um json temp file: %w", err)
+	}
+	return loadUMJSON(s.path, readPrivateStateFile)
+}
+
+func loadUMJSON(path string, read func(string) ([]byte, error)) (UMSnapshot, error) {
+	data, err := read(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return UMSnapshot{}, nil
@@ -53,19 +59,12 @@ func (s *JSONUMStore) Load() (UMSnapshot, error) {
 func (s *JSONUMStore) Save(snapshot UMSnapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return fmt.Errorf("mkdir um json dir: %w", err)
-	}
 	data, err := json.MarshalIndent(snapshot, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal um json: %w", err)
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return fmt.Errorf("write um json temp file: %w", err)
-	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		return fmt.Errorf("rename um json temp file: %w", err)
+	if err := writePrivateAtomicFile(s.path, data); err != nil {
+		return fmt.Errorf("save um json: %w", err)
 	}
 	return nil
 }

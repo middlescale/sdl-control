@@ -181,10 +181,17 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 	if err != nil {
 		return nil, err
 	}
-	gatewayAllow, gatewayStore := newGatewayApprovalStateFromStore()
+	gatewayAllow, gatewayStore, err := newGatewayApprovalStateFromStore()
+	if err != nil {
+		return nil, err
+	}
 	exitNodeApproved, err := newExitNodeApprovalStateFromStore(pgStore)
 	if err != nil {
 		return nil, err
+	}
+	debugStore := newDebugSnapshotStore(cfg)
+	if err := debugStore.sealExisting(); err != nil {
+		return nil, fmt.Errorf("protect debug storage: %w", err)
 	}
 	return &Controller{
 		pgStore: pgStore,
@@ -212,7 +219,7 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		pendingDebugWatchStart:   make(map[uint64]*pendingDebugWatchStartEntry),
 		pendingDebugWatchStop:    make(map[uint64]*pendingDebugWatchStopEntry),
 		latestDebugCollect:       make(map[string]DebugCollectResult),
-		debugStore:               newDebugSnapshotStore(cfg),
+		debugStore:               debugStore,
 		activeDebugWatches:       make(map[uint64]DebugWatchSession),
 		activeDebugWatchByDevice: make(map[string]uint64),
 	}, nil
@@ -238,11 +245,13 @@ func newUserManagerFromStore(db *sql.DB) (*UserManager, error) {
 	path := os.Getenv("UM_STORE_JSON_PATH")
 	if path == "" {
 		path = "./data/um.json"
+		if err := sealPrivateStateDir("./data"); err != nil && !os.IsNotExist(err) {
+			return nil, fmt.Errorf("protect default state directory: %w", err)
+		}
 	}
 	um, err := NewUserManagerWithStore(NewJSONUMStore(path))
 	if err != nil {
-		log.Warnf("load user manager from json failed (%s): %v; fallback to memory", path, err)
-		return NewUserManager(), nil
+		return nil, fmt.Errorf("load user manager from json (%s): %w", path, err)
 	}
 	return um, nil
 }
@@ -259,7 +268,9 @@ func loadUMSnapshotForPostgresStore(store umSnapshotStore) (UMSnapshot, error) {
 	if migrationPath == "" {
 		return snapshot, nil
 	}
-	seedSnapshot, err := NewJSONUMStore(migrationPath).Load()
+	// The administrator may mount the one-time import source read-only.
+	// It is not a live store and must be protected where it is provisioned.
+	seedSnapshot, err := loadUMJSON(migrationPath, os.ReadFile)
 	if err != nil {
 		return UMSnapshot{}, fmt.Errorf("load user manager migration snapshot (%s): %w", migrationPath, err)
 	}
@@ -284,16 +295,18 @@ func isEmptyUMSnapshot(snapshot UMSnapshot) bool {
 		len(snapshot.DeviceTickets) == 0
 }
 
-func newGatewayApprovalStateFromStore() (map[string]string, *JSONGatewayStore) {
+func newGatewayApprovalStateFromStore() (map[string]string, *JSONGatewayStore, error) {
 	path := os.Getenv("GATEWAY_STORE_JSON_PATH")
 	if path == "" {
 		path = "./data/gateways.json"
+		if err := sealPrivateStateDir("./data"); err != nil && !os.IsNotExist(err) {
+			return nil, nil, fmt.Errorf("protect default state directory: %w", err)
+		}
 	}
 	store := NewJSONGatewayStore(path)
 	snapshot, err := store.Load()
 	if err != nil {
-		log.Warnf("load gateway approval store failed (%s): %v; fallback to memory", path, err)
-		return map[string]string{}, store
+		return nil, nil, fmt.Errorf("load gateway approval store (%s): %w", path, err)
 	}
 	approved := make(map[string]string, len(snapshot.Approved))
 	for gatewayID, endpoint := range snapshot.Approved {
@@ -304,7 +317,7 @@ func newGatewayApprovalStateFromStore() (map[string]string, *JSONGatewayStore) {
 		}
 		approved[gatewayID] = endpoint
 	}
-	return approved, store
+	return approved, store, nil
 }
 
 func newExitNodeApprovalStateFromStore(pgStore *store.Store) (map[string]map[string]bool, error) {

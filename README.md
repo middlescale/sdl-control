@@ -155,6 +155,8 @@ Storage modes:
 - Without `DATABASE_URL`: use JSON state from `UM_STORE_JSON_PATH`.
 - `UM_STORE_MIGRATION_JSON_PATH`: one-time JSON-to-PostgreSQL import when the `um_*` tables are empty.
 
+Control writes live JSON state and debug output with mode `0600` and creates their directories with mode `0700`. At startup it tightens existing live JSON files and the dedicated debug tree. Provision custom JSON store parents as trusted private directories owned by the service user; Control does not chmod arbitrary custom parents. `DEBUG_COLLECT_DIR` must point to a dedicated directory. A one-time migration input can be mounted read-only and must be protected by its administrator. In PostgreSQL mode, separately protect any old `um.json` no longer used by Control. Tightening permissions does not revoke tickets that may already have been exposed.
+
 ## TLS and ACME
 
 If `TLS_CERT` / `TLS_KEY` or `tls_cert_path` / `tls_key_path` are provided, `sdl-control` uses those files.
