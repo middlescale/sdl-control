@@ -3,6 +3,7 @@ package control
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/rand"
 	"fmt"
 	"net"
 	"strconv"
@@ -16,6 +17,22 @@ import (
 	"sdl-control/util"
 )
 
+const (
+	registrationProofDomain = "sdl-registration-proof-v1"
+	registrationNonceLen    = 32
+)
+
+func BuildRegistrationSignedPayload(nonce []byte, group, deviceID string, devicePubKey, onlineKxPub []byte) []byte {
+	buf := make([]byte, 0, len(registrationProofDomain)+len(nonce)+len(group)+len(deviceID)+len(devicePubKey)+len(onlineKxPub)+24)
+	appendLenPrefixed(&buf, []byte(registrationProofDomain))
+	appendLenPrefixed(&buf, nonce)
+	appendLenPrefixed(&buf, []byte(group))
+	appendLenPrefixed(&buf, []byte(deviceID))
+	appendLenPrefixed(&buf, devicePubKey)
+	appendLenPrefixed(&buf, onlineKxPub)
+	return buf
+}
+
 func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet, remoteAddr net.Addr) (*protocol.Packet, error) {
 	log.Debugf("收到客户端 HandshakeRequest Packet: %s", reqPacket.DebugString())
 	var req pb.HandshakeRequest
@@ -24,11 +41,16 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet, remoteAdd
 		return nil, err
 	}
 	negotiatedCapabilities := negotiateHandshakeCapabilities(req.GetCapabilities())
+	registrationNonce := make([]byte, registrationNonceLen)
+	if _, err := rand.Read(registrationNonce); err != nil {
+		return nil, fmt.Errorf("generate registration nonce failed: %w", err)
+	}
 	c.setPendingHandshakeCapabilities(remoteAddr, negotiatedCapabilities)
 
 	rsp := &pb.HandshakeResponse{
-		Version:      "goversion-1.0.0",
-		Capabilities: negotiatedCapabilities,
+		Version:           "goversion-1.0.0",
+		Capabilities:      negotiatedCapabilities,
+		RegistrationNonce: registrationNonce,
 	}
 	playload, err := proto.Marshal(rsp)
 	if err != nil {
@@ -52,10 +74,11 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet, remoteAdd
 	return rspPacket, nil
 }
 
-func (c *Controller) HandleRegistrationPacketWithVirtualIPAndCapabilities(
+func (c *Controller) HandleRegistrationPacketWithSession(
 	request *protocol.Packet,
 	remoteAddr net.Addr,
 	negotiatedCapabilities []string,
+	registrationNonce []byte,
 ) (*protocol.Packet, uint32, NetworkIdentity, error) {
 	log.Debugf("收到客户端 RegistrationRequest Packet: %s", request.DebugString())
 	var registration pb.RegistrationRequest
@@ -73,8 +96,20 @@ func (c *Controller) HandleRegistrationPacketWithVirtualIPAndCapabilities(
 	if err != nil {
 		return nil, 0, NetworkIdentity{}, err
 	}
+	if len(registration.GetRegistrationSignature()) == 0 && !c.cfg.EffectiveRequireRegistrationProof() {
+		log.Warnf(
+			"allowing legacy unsigned registration for device=%s group=%s (require_registration_proof=false)",
+			registration.GetDeviceId(),
+			authGroup,
+		)
+	} else if err := verifyRegistrationProof(&registration, registrationNonce); err != nil {
+		return nil, 0, NetworkIdentity{}, err
+	}
 	if err := c.UMCheckAuthedDevice(authGroup, registration.GetDeviceId(), registration.GetDevicePubKey()); err != nil {
-		c.clearStaleClientStateByDeviceID(authGroup, registration.GetDeviceId())
+		// Never evict an online device when a different key attempts to claim its device_id.
+		if !strings.Contains(err.Error(), "device_key_mismatch") {
+			c.clearStaleClientStateByDeviceID(authGroup, registration.GetDeviceId())
+		}
 		return nil, 0, NetworkIdentity{}, fmt.Errorf("device %s auth check failed for group %s: %w", registration.GetDeviceId(), authGroup, err)
 	}
 	displayName := strings.TrimSpace(registration.GetName())
@@ -426,10 +461,12 @@ func classifyRegistrationError(err error) (uint32, pb.RegistrationErrorReason, s
 		code = 1002
 		errorReason = pb.RegistrationErrorReason_REGISTRATION_ERROR_REASON_NOT_AUTHED
 	case strings.Contains(reason, "unmarshal"),
-		strings.Contains(reason, "validate"):
+		strings.Contains(reason, "validate"),
+		strings.Contains(reason, "invalid registration signature"):
 		code = 1003
 		errorReason = pb.RegistrationErrorReason_REGISTRATION_ERROR_REASON_INVALID_REQUEST
-	case strings.Contains(reason, "missing required handshake capability"):
+	case strings.Contains(reason, "missing required handshake capability"),
+		strings.Contains(reason, "missing registration handshake nonce"):
 		code = 1004
 		errorReason = pb.RegistrationErrorReason_REGISTRATION_ERROR_REASON_MISSING_HANDSHAKE_CAPABILITY
 	default:
@@ -812,6 +849,28 @@ func (c *Controller) HandleRefreshGatewayGrantPacketInNetwork(request *protocol.
 		DstIP:     request.SrcIP,
 		Payload:   payload,
 	}, nil
+}
+
+func verifyRegistrationProof(registration *pb.RegistrationRequest, registrationNonce []byte) error {
+	if len(registrationNonce) != registrationNonceLen {
+		return fmt.Errorf("missing registration handshake nonce")
+	}
+	pubKey := registration.GetDevicePubKey()
+	sig := registration.GetRegistrationSignature()
+	if len(pubKey) != ed25519.PublicKeySize || len(sig) != ed25519.SignatureSize {
+		return fmt.Errorf("invalid registration signature")
+	}
+	payload := BuildRegistrationSignedPayload(
+		registrationNonce,
+		registration.GetToken(),
+		registration.GetDeviceId(),
+		pubKey,
+		registration.GetOnlineKxPub(),
+	)
+	if !ed25519.Verify(ed25519.PublicKey(pubKey), payload, sig) {
+		return fmt.Errorf("invalid registration signature")
+	}
+	return nil
 }
 
 func (c *Controller) setPendingHandshakeCapabilities(remoteAddr net.Addr, capabilities []string) {

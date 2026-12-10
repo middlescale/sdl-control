@@ -329,6 +329,7 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 
 	ctrl.TouchCipherSession(remoteAddr)
 	var sessionCapabilities []string
+	var sessionRegistrationNonce []byte
 	var sessionNetworkKey string
 	sessionWriter := &sessionStream{
 		remoteAddr: remoteAddr.String(),
@@ -403,11 +404,13 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 					if err := proto.Unmarshal(respPacket.Payload, &handshakeResp); err != nil {
 						log.Errorf("HandshakeResponse unmarshal error after handle: %v", err)
 						sessionCapabilities = nil
+						sessionRegistrationNonce = nil
 					} else {
 						sessionCapabilities = append(sessionCapabilities[:0], handshakeResp.GetCapabilities()...)
+						sessionRegistrationNonce = append(sessionRegistrationNonce[:0], handshakeResp.GetRegistrationNonce()...)
 					}
 				case protocol.AppProtoRegistrationRequest:
-					respPacket, virtualIP, networkIdentity, err = ctrl.HandleRegistrationPacketWithVirtualIPAndCapabilities(packet, remoteAddr, sessionCapabilities)
+					respPacket, virtualIP, networkIdentity, err = ctrl.HandleRegistrationPacketWithSession(packet, remoteAddr, sessionCapabilities, sessionRegistrationNonce)
 					if err != nil {
 						log.Errorf("HandleRegistrationPacket error: %v", err)
 						errPacket, packetErr := ctrl.BuildRegistrationErrorPacket(packet, err)
@@ -422,6 +425,8 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 						}
 						continue
 					}
+					// Consume the challenge nonce after a successful registration.
+					sessionRegistrationNonce = nil
 					sessionNetworkKey = networkIdentity.Key()
 					quicStreams.registerSession(remoteAddr, sessionNetworkKey, virtualIP, sessionWriter)
 					deferredPushPackets, err = ctrl.BuildPushDeviceListPacketsForPeerChangeInNetwork(sessionNetworkKey, virtualIP)

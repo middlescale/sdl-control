@@ -38,6 +38,7 @@ type Config struct {
 	TLSKeyPath                string                  `json:"tls_key_path"`
 	ClientCAPath              string                  `json:"client_ca_path"`
 	RequireClientCert         bool                    `json:"require_client_cert"`
+	RequireRegistrationProof  *bool                   `json:"require_registration_proof,omitempty"`
 	DebugCollectDir           string                  `json:"debug_collect_dir,omitempty"`
 	DebugCollectKeepPerDevice int                     `json:"debug_collect_keep_per_device,omitempty"`
 }
@@ -72,6 +73,15 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, err
 	}
 	return &cfg, nil
+}
+
+// EffectiveRequireRegistrationProof defaults to true so unsigned registrations
+// are rejected unless explicitly relaxed for a temporary rollout window.
+func (c *Config) EffectiveRequireRegistrationProof() bool {
+	if c == nil || c.RequireRegistrationProof == nil {
+		return true
+	}
+	return *c.RequireRegistrationProof
 }
 
 // Validate 校验配置字段格式

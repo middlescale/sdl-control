@@ -129,5 +129,6 @@ Gateway registration/keepalive uses shared-secret HMAC auth plus separate admin 
 - `CERT_CACHE_DIR`
 - `TLS_CLIENT_CA`
 - `TLS_REQUIRE_CLIENT_CERT`
+- `REQUIRE_REGISTRATION_PROOF` (default `true`; set to `false` only temporarily during rollout if upgrading `sdl-control` before `0.8.0` or older `sdl` clients)
 - `LOG_LEVEL`
 - `ADMIN_SOCKET_PATH` (Unix Domain Socket path for admin commands, default `/tmp/sdl-control-admin.sock`)

@@ -1,6 +1,8 @@
 package control
 
 import (
+	"crypto/ed25519"
+	"crypto/sha256"
 	"net"
 	"sdl-control/protocol"
 	"sdl-control/protocol/pb"
@@ -172,12 +174,30 @@ func TestHandlePullDeviceListPacketUnknownClientReturnsDisconnect(t *testing.T) 
 	}
 }
 
+func testDeviceKeypair(deviceID string) (ed25519.PublicKey, ed25519.PrivateKey) {
+	seed := sha256.Sum256([]byte("test-ed25519-" + deviceID))
+	priv := ed25519.NewKeyFromSeed(seed[:])
+	return priv.Public().(ed25519.PublicKey), priv
+}
+
+func signRegistrationRequestWithKey(req *pb.RegistrationRequest, nonce []byte, priv ed25519.PrivateKey) {
+	payload := BuildRegistrationSignedPayload(
+		nonce,
+		req.GetToken(),
+		req.GetDeviceId(),
+		req.GetDevicePubKey(),
+		req.GetOnlineKxPub(),
+	)
+	req.RegistrationSignature = ed25519.Sign(priv, payload)
+}
+
 func newBaseRegisterReq(deviceID, name string) *pb.RegistrationRequest {
+	pub, _ := testDeviceKeypair(deviceID)
 	return &pb.RegistrationRequest{
 		Token:        "ms.net",
 		DeviceId:     deviceID,
 		Name:         name,
-		DevicePubKey: []byte("pk-" + deviceID),
+		DevicePubKey: append([]byte(nil), pub...),
 		OnlineKxPub:  testOnlineKxPub(deviceID),
 	}
 }

@@ -105,6 +105,16 @@ func main() {
 		}
 		requireClientCert = parsed
 	}
+	if requireProofStr := os.Getenv("REQUIRE_REGISTRATION_PROOF"); requireProofStr != "" {
+		parsed, err := strconv.ParseBool(requireProofStr)
+		if err != nil {
+			log.Fatalf("invalid REQUIRE_REGISTRATION_PROOF value: %v", err)
+		}
+		cfg.RequireRegistrationProof = &parsed
+	}
+	if !cfg.EffectiveRequireRegistrationProof() {
+		log.Warn("REQUIRE_REGISTRATION_PROOF=false: allowing legacy unsigned client registrations during rollout")
+	}
 
 	var tlsConfig *tls.Config
 	var autocertHTTPAddr string

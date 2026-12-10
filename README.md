@@ -108,6 +108,7 @@ Important fields:
 - `listen_addr`: shared HTTP/3 listener for `/control` and normal HTTP APIs.
 - `tls_cert_path` / `tls_key_path`: static TLS certificate files.
 - `client_ca_path` / `require_client_cert`: optional client certificate validation.
+- `require_registration_proof`: require an Ed25519 signature over the handshake `registration_nonce` on every `RegistrationRequest` (default `true`; set to `false` only temporarily during a rolling upgrade from `sdl` `0.8.0` or older).
 
 If `dns_servers` or `dns_match_domains` are omitted, control derives them from the group DNS service IP and domain.
 
@@ -126,6 +127,7 @@ Environment variables override the config file.
 - `CERT_CACHE_DIR`
 - `TLS_CLIENT_CA`
 - `TLS_REQUIRE_CLIENT_CERT`
+- `REQUIRE_REGISTRATION_PROOF`
 - `DEBUG_COLLECT_DIR`
 - `DEBUG_COLLECT_KEEP_PER_DEVICE`
 - `LOG_LEVEL`
@@ -274,6 +276,15 @@ sdl auth --userId <user-id> --group <group.ms.net> <ticket>
 ```
 
 The ticket is issued by `sdl-admin device issue-auth-ticket`. After successful authentication, the device can register into the network. The default auth validity is 30 days unless extended by admin commands.
+
+### Registration Proof and Rolling Upgrades
+
+Every `HandshakeResponse` now includes a per-session 32-byte random `registration_nonce`. During registration, `sdl-control` verifies an Ed25519 `registration_signature` over `(domain, registration_nonce, group, device_id, device_pub_key, online_kx_pub)` using the device's registered public key, and consumes the nonce once registration succeeds. Failed `device_key_mismatch` attempts no longer evict an already-online device.
+
+Because `sdl` `0.8.0` and earlier clients do not send `registration_signature`, follow one of these rollout orders:
+
+1. **Recommended (upgrade clients first)**: upgrade `sdl` clients to a version supporting `registration_signature` (new clients automatically sign when `registration_nonce` is present and remain compatible with older `sdl-control`), then upgrade `sdl-control` with default strict enforcement (`require_registration_proof=true`).
+2. **If `sdl-control` must be upgraded first**: temporarily set `REQUIRE_REGISTRATION_PROOF=false` (or `"require_registration_proof": false` in `config.json`). During this window, unsigned legacy registrations are logged with a warning (`allowing legacy unsigned registration`), while any non-empty signature is still strictly verified. Note that this warning is only emitted when a legacy client registers—the absence of warnings does not guarantee that offline or not-yet-reconnected clients have been upgraded. Before re-enabling strict mode (`REQUIRE_REGISTRATION_PROOF=true` or removing the override), confirm client versions across the device inventory (for example via `sdl-admin device list`) and verify at least one reconnect after upgrade.
 
 ## Debug Collection
 

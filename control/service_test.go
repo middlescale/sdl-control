@@ -2,6 +2,7 @@ package control
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -261,12 +262,17 @@ func TestRegistrationWithExplicitCapabilitiesAllowsSessionScopedHandshakeState(t
 	regReq := newBaseRegisterReq("dev-cap-host-fallback", "node-cap-host-fallback")
 	ensureAuthed(t, ctrl, regReq.GetToken(), regReq.GetDeviceId(), regReq.GetDevicePubKey())
 	registrationRemote := &net.UDPAddr{IP: net.ParseIP("1.1.1.12"), Port: 1113}
-	if _, _, _, err := ctrl.HandleRegistrationPacketWithVirtualIPAndCapabilities(
+	sessionNonce := make([]byte, 32)
+	copy(sessionNonce, []byte("explicit-session-nonce-123456789"))
+	_, priv := testDeviceKeypair(regReq.GetDeviceId())
+	signRegistrationRequestWithKey(regReq, sessionNonce, priv)
+	if _, _, _, err := ctrl.HandleRegistrationPacketWithSession(
 		newRegistrationPacket(t, regReq),
 		registrationRemote,
 		[]string{capabilityUDPEndpointReportV1, "punch_coord_v1"},
+		sessionNonce,
 	); err != nil {
-		t.Fatalf("HandleRegistrationPacketWithVirtualIPAndCapabilities should accept explicit session capabilities, got %v", err)
+		t.Fatalf("HandleRegistrationPacketWithSession should accept explicit session capabilities and nonce, got %v", err)
 	}
 }
 
@@ -1660,7 +1666,8 @@ func TestListDevicesIncludesOnlineState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UMIssueDeviceTicket user-a failed: %v", err)
 	}
-	if _, err := ctrl.UMAuthDevice(userA.UserID, "ms.net", "dev-a", userATicket.Ticket, []byte("pk-dev-a")); err != nil {
+	pubA, _ := testDeviceKeypair("dev-a")
+	if _, err := ctrl.UMAuthDevice(userA.UserID, "ms.net", "dev-a", userATicket.Ticket, pubA); err != nil {
 		t.Fatalf("UMAuthDevice user-a failed: %v", err)
 	}
 	userB, err := ctrl.UMCreateUserWithID("user-b", "ms.net", "ms.net")
@@ -1671,7 +1678,8 @@ func TestListDevicesIncludesOnlineState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UMIssueDeviceTicket user-b failed: %v", err)
 	}
-	if _, err := ctrl.UMAuthDevice(userB.UserID, "ms.net", "dev-b", userBTicket.Ticket, []byte("pk-dev-b")); err != nil {
+	pubB, _ := testDeviceKeypair("dev-b")
+	if _, err := ctrl.UMAuthDevice(userB.UserID, "ms.net", "dev-b", userBTicket.Ticket, pubB); err != nil {
 		t.Fatalf("UMAuthDevice user-b failed: %v", err)
 	}
 	srcReg := mustRegister(t, ctrl, newBaseRegisterReq("dev-a", "node-a"), &net.UDPAddr{IP: net.ParseIP("1.1.1.1"), Port: 1111})
@@ -1872,11 +1880,13 @@ func TestHandleRegistrationPacketConflictAndAllowIpChange(t *testing.T) {
 	ctrl := newTestController(t)
 	defer ctrl.Stop()
 
+	pubA, _ := testDeviceKeypair("dev-a")
+	pubB, _ := testDeviceKeypair("dev-b")
 	resp1 := mustRegister(t, ctrl, &pb.RegistrationRequest{
 		Token:        "ms.net",
 		DeviceId:     "dev-a",
 		Name:         "node-a",
-		DevicePubKey: []byte("pk-dev-a"),
+		DevicePubKey: append([]byte(nil), pubA...),
 		OnlineKxPub:  testOnlineKxPub("dev-a-v1"),
 	}, &net.UDPAddr{IP: net.ParseIP("1.2.3.4"), Port: 3456})
 	if resp1.GetVirtualIp() == 0 {
@@ -1901,7 +1911,7 @@ func TestHandleRegistrationPacketConflictAndAllowIpChange(t *testing.T) {
 		Name:          "node-b",
 		VirtualIp:     resp1.GetVirtualIp(),
 		AllowIpChange: false,
-		DevicePubKey:  []byte("pk-dev-b"),
+		DevicePubKey:  append([]byte(nil), pubB...),
 		OnlineKxPub:   testOnlineKxPub("dev-b-v1"),
 	}), handshakeRemote(t, ctrl, &net.UDPAddr{IP: net.ParseIP("5.6.7.8"), Port: 7788}))
 	if err == nil {
@@ -1914,7 +1924,7 @@ func TestHandleRegistrationPacketConflictAndAllowIpChange(t *testing.T) {
 		Name:          "node-b",
 		VirtualIp:     resp1.GetVirtualIp(),
 		AllowIpChange: true,
-		DevicePubKey:  []byte("pk-dev-b"),
+		DevicePubKey:  append([]byte(nil), pubB...),
 		OnlineKxPub:   testOnlineKxPub("dev-b-v2"),
 	}, &net.UDPAddr{IP: net.ParseIP("5.6.7.8"), Port: 7788})
 	if resp2.GetVirtualIp() == resp1.GetVirtualIp() {
@@ -1932,18 +1942,19 @@ func TestHandleRegistrationPacketReuseSameDeviceIP(t *testing.T) {
 	ctrl := newTestController(t)
 	defer ctrl.Stop()
 
+	pubA, _ := testDeviceKeypair("dev-a")
 	resp1 := mustRegister(t, ctrl, &pb.RegistrationRequest{
 		Token:        "ms.net",
 		DeviceId:     "dev-a",
 		Name:         "node-a",
-		DevicePubKey: []byte("pk-dev-a"),
+		DevicePubKey: append([]byte(nil), pubA...),
 		OnlineKxPub:  testOnlineKxPub("dev-a-v1"),
 	}, &net.UDPAddr{IP: net.ParseIP("10.10.10.10"), Port: 10000})
 	resp2 := mustRegister(t, ctrl, &pb.RegistrationRequest{
 		Token:        "ms.net",
 		DeviceId:     "dev-a",
 		Name:         "node-a-updated",
-		DevicePubKey: []byte("pk-dev-a"),
+		DevicePubKey: append([]byte(nil), pubA...),
 		OnlineKxPub:  testOnlineKxPub("dev-a-v2"),
 	}, &net.UDPAddr{IP: net.ParseIP("10.10.10.11"), Port: 10001})
 
@@ -2006,7 +2017,8 @@ func TestHandlePullDeviceListPacket(t *testing.T) {
 	if list.GetDeviceInfoList()[0].GetDeviceId() != "dev-a" {
 		t.Fatalf("unexpected device id in list: %+v", list.GetDeviceInfoList()[0])
 	}
-	if string(list.GetDeviceInfoList()[0].GetDevicePubKey()) != "pk-dev-a" {
+	expectedPubA, _ := testDeviceKeypair("dev-a")
+	if !bytes.Equal(list.GetDeviceInfoList()[0].GetDevicePubKey(), expectedPubA) {
 		t.Fatalf("unexpected device pub key in list: %+v", list.GetDeviceInfoList()[0])
 	}
 	if string(list.GetDeviceInfoList()[0].GetOnlineKxPub()) != string(testOnlineKxPub("dev-a")) {
@@ -3190,23 +3202,26 @@ func TestExitNodeStatusMarksAdminViewAndDeviceListUsable(t *testing.T) {
 		if err != nil {
 			t.Fatalf("UMIssueDeviceTicket failed: %v", err)
 		}
-		if _, err := ctrl.UMAuthDevice(user.UserID, "default.ms.net", deviceID, ticket.Ticket, []byte("pk-"+deviceID)); err != nil {
+		pub, _ := testDeviceKeypair(deviceID)
+		if _, err := ctrl.UMAuthDevice(user.UserID, "default.ms.net", deviceID, ticket.Ticket, pub); err != nil {
 			t.Fatalf("UMAuthDevice failed: %v", err)
 		}
 	}
 
+	pubA, _ := testDeviceKeypair("dev-a")
+	pubB, _ := testDeviceKeypair("dev-b")
 	regA := mustRegister(t, ctrl, &pb.RegistrationRequest{
 		Token:        "default.ms.net",
 		Name:         "node-a",
 		DeviceId:     "dev-a",
-		DevicePubKey: []byte("pk-dev-a"),
+		DevicePubKey: append([]byte(nil), pubA...),
 		OnlineKxPub:  testOnlineKxPub("dev-a"),
 	}, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 12001})
 	regB := mustRegister(t, ctrl, &pb.RegistrationRequest{
 		Token:        "default.ms.net",
 		Name:         "node-b",
 		DeviceId:     "dev-b",
-		DevicePubKey: []byte("pk-dev-b"),
+		DevicePubKey: append([]byte(nil), pubB...),
 		OnlineKxPub:  testOnlineKxPub("dev-b"),
 	}, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 12002})
 
@@ -3343,14 +3358,15 @@ func TestExitNodeListIncludesUnapprovedAdvertisedCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UMIssueDeviceTicket failed: %v", err)
 	}
-	if _, err := ctrl.UMAuthDevice(user.UserID, "default.ms.net", "dev-exit", ticket.Ticket, []byte("pk-dev-exit")); err != nil {
+	pubExit, _ := testDeviceKeypair("dev-exit")
+	if _, err := ctrl.UMAuthDevice(user.UserID, "default.ms.net", "dev-exit", ticket.Ticket, pubExit); err != nil {
 		t.Fatalf("UMAuthDevice failed: %v", err)
 	}
 	reg := mustRegister(t, ctrl, &pb.RegistrationRequest{
 		Token:        "default.ms.net",
 		Name:         "node-exit",
 		DeviceId:     "dev-exit",
-		DevicePubKey: []byte("pk-dev-exit"),
+		DevicePubKey: append([]byte(nil), pubExit...),
 		OnlineKxPub:  testOnlineKxPub("dev-exit"),
 	}, &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 12003})
 
@@ -4334,11 +4350,22 @@ func newControllerWithStateDir(t *testing.T, cfg *config.Config, stateDir string
 func mustRegister(t *testing.T, ctrl *Controller, req *pb.RegistrationRequest, remoteAddr net.Addr) *pb.RegistrationResponse {
 	t.Helper()
 	if len(req.GetDevicePubKey()) == 0 {
-		req.DevicePubKey = []byte("pk-" + req.GetDeviceId())
+		pub, _ := testDeviceKeypair(req.GetDeviceId())
+		req.DevicePubKey = append([]byte(nil), pub...)
 	}
 	ensureAuthed(t, ctrl, req.GetToken(), req.GetDeviceId(), req.GetDevicePubKey())
-	remoteAddr = handshakeRemote(t, ctrl, remoteAddr)
-	respPacket, err := registerWithPendingHandshakeCapabilities(ctrl, newRegistrationPacket(t, req), remoteAddr)
+	var nonce []byte
+	remoteAddr, nonce = handshakeRemoteWithNonce(t, ctrl, remoteAddr)
+	pub, priv := testDeviceKeypair(req.GetDeviceId())
+	if bytes.Equal(req.GetDevicePubKey(), pub) {
+		signRegistrationRequestWithKey(req, nonce, priv)
+	}
+	respPacket, _, _, err := ctrl.HandleRegistrationPacketWithSession(
+		newRegistrationPacket(t, req),
+		remoteAddr,
+		ctrl.pendingHandshakeCapabilities(remoteAddr),
+		nonce,
+	)
 	if err != nil {
 		t.Fatalf("HandleRegistrationPacket failed: %v", err)
 	}
@@ -4375,15 +4402,36 @@ func registerWithPendingHandshakeCapabilities(ctrl *Controller, request *protoco
 }
 
 func registerWithPendingHandshakeCapabilitiesAndVirtualIP(ctrl *Controller, request *protocol.Packet, remoteAddr net.Addr) (*protocol.Packet, uint32, error) {
-	respPacket, virtualIP, _, err := ctrl.HandleRegistrationPacketWithVirtualIPAndCapabilities(
+	nonce := make([]byte, registrationNonceLen)
+	copy(nonce, []byte("test-session-nonce-1234567890123"))
+	var req pb.RegistrationRequest
+	if err := proto.Unmarshal(request.Payload, &req); err == nil {
+		pub, priv := testDeviceKeypair(req.GetDeviceId())
+		if bytes.Equal(req.GetDevicePubKey(), pub) {
+			signRegistrationRequestWithKey(&req, nonce, priv)
+			if signedPayload, err := proto.Marshal(&req); err == nil {
+				cloned := *request
+				cloned.Payload = signedPayload
+				request = &cloned
+			}
+		}
+	}
+	respPacket, virtualIP, _, err := ctrl.HandleRegistrationPacketWithSession(
 		request,
 		remoteAddr,
 		ctrl.pendingHandshakeCapabilities(remoteAddr),
+		nonce,
 	)
 	return respPacket, virtualIP, err
 }
 
 func handshakeRemote(t *testing.T, ctrl *Controller, remoteAddr net.Addr) net.Addr {
+	t.Helper()
+	addr, _ := handshakeRemoteWithNonce(t, ctrl, remoteAddr)
+	return addr
+}
+
+func handshakeRemoteWithNonce(t *testing.T, ctrl *Controller, remoteAddr net.Addr) (net.Addr, []byte) {
 	t.Helper()
 	req := &pb.HandshakeRequest{
 		Version:      "test-client",
@@ -4393,16 +4441,21 @@ func handshakeRemote(t *testing.T, ctrl *Controller, remoteAddr net.Addr) net.Ad
 	if err != nil {
 		t.Fatalf("marshal handshake request failed: %v", err)
 	}
-	if _, err := ctrl.HandleHandshakePacket(&protocol.Packet{
+	respPacket, err := ctrl.HandleHandshakePacket(&protocol.Packet{
 		Proto:    protocol.ProtocolService,
 		AppProto: protocol.AppProtoHandshakeRequest,
 		SrcIP:    net.ParseIP("10.26.0.2"),
 		DstIP:    net.ParseIP("0.0.0.1"),
 		Payload:  payload,
-	}, remoteAddr); err != nil {
+	}, remoteAddr)
+	if err != nil {
 		t.Fatalf("HandleHandshakePacket failed: %v", err)
 	}
-	return remoteAddr
+	var resp pb.HandshakeResponse
+	if err := proto.Unmarshal(respPacket.Payload, &resp); err != nil {
+		t.Fatalf("unmarshal handshake response failed: %v", err)
+	}
+	return remoteAddr, append([]byte(nil), resp.GetRegistrationNonce()...)
 }
 
 func randomGatewayNonce(t *testing.T) []byte {
@@ -4538,5 +4591,164 @@ func newRegistrationPacket(t *testing.T, req *pb.RegistrationRequest) *protocol.
 		AppProto: protocol.AppProtoRegistrationRequest,
 		SrcIP:    net.ParseIP("10.26.0.2"),
 		Payload:  payload,
+	}
+}
+
+func TestRegistrationProofRejectsSpoofingTamperingAndReplay(t *testing.T) {
+	ctrl := newTestController(t)
+	defer ctrl.Stop()
+
+	victimReq := newBaseRegisterReq("dev-victim", "node-victim")
+	victimAddr := &net.UDPAddr{IP: net.ParseIP("1.1.1.50"), Port: 5050}
+	victimResp := mustRegister(t, ctrl, victimReq, victimAddr)
+	victimVIP := victimResp.GetVirtualIp()
+	originalKx := append([]byte(nil), victimReq.GetOnlineKxPub()...)
+	victimPub, victimPriv := testDeviceKeypair("dev-victim")
+
+	attackerAddr := &net.UDPAddr{IP: net.ParseIP("9.9.9.9"), Port: 9090}
+	_, attackerNonce := handshakeRemoteWithNonce(t, ctrl, attackerAddr)
+	if len(attackerNonce) != registrationNonceLen {
+		t.Fatalf("expected 32-byte registration nonce, got %d", len(attackerNonce))
+	}
+
+	// 1. Missing handshake nonce triggers fresh handshake error reason.
+	noNonceReq := &pb.RegistrationRequest{
+		Token:        "ms.net",
+		DeviceId:     "dev-victim",
+		Name:         "node-victim",
+		DevicePubKey: victimPub,
+		OnlineKxPub:  testOnlineKxPub("attacker-kx"),
+	}
+	_, _, _, err := ctrl.HandleRegistrationPacketWithSession(
+		newRegistrationPacket(t, noNonceReq),
+		attackerAddr,
+		[]string{capabilityUDPEndpointReportV1},
+		nil,
+	)
+	if err == nil {
+		t.Fatalf("expected registration without handshake nonce to fail")
+	}
+	code, reason, _ := classifyRegistrationError(err)
+	if code != 1004 || reason != pb.RegistrationErrorReason_REGISTRATION_ERROR_REASON_MISSING_HANDSHAKE_CAPABILITY {
+		t.Fatalf("expected missing handshake capability error, got code=%d reason=%v err=%v", code, reason, err)
+	}
+
+	// 2. Spoofing victim with victim's public key and attacker's online_kx_pub without valid signature fails.
+	spoofReq := &pb.RegistrationRequest{
+		Token:                 "ms.net",
+		DeviceId:              "dev-victim",
+		Name:                  "node-victim",
+		DevicePubKey:          victimPub,
+		OnlineKxPub:           testOnlineKxPub("attacker-kx"),
+		RegistrationSignature: make([]byte, ed25519.SignatureSize),
+	}
+	if _, _, _, err := ctrl.HandleRegistrationPacketWithSession(
+		newRegistrationPacket(t, spoofReq),
+		attackerAddr,
+		[]string{capabilityUDPEndpointReportV1},
+		attackerNonce,
+	); err == nil {
+		t.Fatalf("expected forged registration signature to fail")
+	}
+
+	// 3. Valid signature for victim's online_kx_pub cannot be reused with a tampered online_kx_pub.
+	tamperedReq := &pb.RegistrationRequest{
+		Token:        "ms.net",
+		DeviceId:     "dev-victim",
+		Name:         "node-victim",
+		DevicePubKey: victimPub,
+		OnlineKxPub:  originalKx,
+	}
+	signRegistrationRequestWithKey(tamperedReq, attackerNonce, victimPriv)
+	tamperedReq.OnlineKxPub = testOnlineKxPub("attacker-kx-tampered")
+	if _, _, _, err := ctrl.HandleRegistrationPacketWithSession(
+		newRegistrationPacket(t, tamperedReq),
+		attackerAddr,
+		[]string{capabilityUDPEndpointReportV1},
+		attackerNonce,
+	); err == nil {
+		t.Fatalf("expected tampered online_kx_pub registration to fail")
+	}
+
+	// 4. Replaying a valid signature from a previous handshake nonce against a new handshake nonce fails.
+	otherNonce := make([]byte, registrationNonceLen)
+	copy(otherNonce, []byte("different-handshake-nonce-123456"))
+	replayedReq := &pb.RegistrationRequest{
+		Token:        "ms.net",
+		DeviceId:     "dev-victim",
+		Name:         "node-victim",
+		DevicePubKey: victimPub,
+		OnlineKxPub:  originalKx,
+	}
+	signRegistrationRequestWithKey(replayedReq, otherNonce, victimPriv)
+	if _, _, _, err := ctrl.HandleRegistrationPacketWithSession(
+		newRegistrationPacket(t, replayedReq),
+		attackerAddr,
+		[]string{capabilityUDPEndpointReportV1},
+		attackerNonce,
+	); err == nil {
+		t.Fatalf("expected replayed registration signature to fail")
+	}
+
+	// 5. Attacker signing with their own keypair for victim's device_id is rejected and does NOT evict victim.
+	attackerPub, attackerPriv := testDeviceKeypair("dev-attacker")
+	evictAttempt := &pb.RegistrationRequest{
+		Token:        "ms.net",
+		DeviceId:     "dev-victim",
+		Name:         "node-victim",
+		DevicePubKey: attackerPub,
+		OnlineKxPub:  testOnlineKxPub("attacker-kx-own"),
+	}
+	signRegistrationRequestWithKey(evictAttempt, attackerNonce, attackerPriv)
+	if _, _, _, err := ctrl.HandleRegistrationPacketWithSession(
+		newRegistrationPacket(t, evictAttempt),
+		attackerAddr,
+		[]string{capabilityUDPEndpointReportV1},
+		attackerNonce,
+	); err == nil || !strings.Contains(err.Error(), "device_key_mismatch") {
+		t.Fatalf("expected device_key_mismatch, got %v", err)
+	}
+
+	// Victim must still be online with their original online_kx_pub intact.
+	victimClient, ok := ctrl.nc.FindClientByVirtualIP(victimVIP)
+	if !ok || !victimClient.ControlOnline {
+		t.Fatalf("expected victim to remain online after failed spoofing attempts, got ok=%v client=%+v", ok, victimClient)
+	}
+	if !bytes.Equal(victimClient.OnlineKxPub, originalKx) {
+		t.Fatalf("victim online_kx_pub was modified after failed spoofing attempts")
+	}
+}
+
+func TestRegistrationProofRolloutCompatibilityMode(t *testing.T) {
+	requireProof := false
+	ctrl := newTestController(t)
+	defer ctrl.Stop()
+	ctrl.cfg.RequireRegistrationProof = &requireProof
+
+	legacyReq := newBaseRegisterReq("dev-legacy", "node-legacy")
+	ensureAuthed(t, ctrl, legacyReq.GetToken(), legacyReq.GetDeviceId(), legacyReq.GetDevicePubKey())
+	remoteAddr := &net.UDPAddr{IP: net.ParseIP("1.1.1.60"), Port: 6060}
+	_, nonce := handshakeRemoteWithNonce(t, ctrl, remoteAddr)
+
+	// Legacy unsigned registration is temporarily allowed when require_registration_proof=false.
+	if _, _, _, err := ctrl.HandleRegistrationPacketWithSession(
+		newRegistrationPacket(t, legacyReq),
+		remoteAddr,
+		[]string{capabilityUDPEndpointReportV1},
+		nonce,
+	); err != nil {
+		t.Fatalf("expected unsigned legacy registration to succeed when require_registration_proof=false, got %v", err)
+	}
+
+	// Non-empty invalid signatures must STILL be rejected even during rollout.
+	badSigReq := newBaseRegisterReq("dev-legacy", "node-legacy")
+	badSigReq.RegistrationSignature = make([]byte, ed25519.SignatureSize)
+	if _, _, _, err := ctrl.HandleRegistrationPacketWithSession(
+		newRegistrationPacket(t, badSigReq),
+		remoteAddr,
+		[]string{capabilityUDPEndpointReportV1},
+		nonce,
+	); err == nil {
+		t.Fatalf("expected forged registration signature to be rejected even when require_registration_proof=false")
 	}
 }
