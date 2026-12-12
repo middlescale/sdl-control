@@ -2611,6 +2611,9 @@ func TestGatewayReportAndRegistrationGrant(t *testing.T) {
 	if network := claims.GetNetworkKey(); network != "ms.net" {
 		t.Fatalf("signed ticket network = %q", network)
 	}
+	if gateway := claims.GetVirtualGateway(); gateway == 0 || gateway != regResp.GetVirtualGateway() {
+		t.Fatalf("signed ticket gateway = %v, registration gateway = %v", util.Uint32ToIP(gateway), util.Uint32ToIP(regResp.GetVirtualGateway()))
+	}
 	legacyMAC := hmac.New(sha256.New, []byte(testGatewayTicketSecret))
 	_, _ = legacyMAC.Write(ticket.GetClaims())
 	if hmac.Equal(legacyMAC.Sum(nil), ticket.GetSignature()) {

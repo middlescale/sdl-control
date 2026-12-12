@@ -145,6 +145,7 @@ message GatewayTicketClaims {
     uint32 lease_cap_secs = 11;
     uint32 grace_cap_secs = 12;
     string network_key = 13;
+    fixed32 virtual_gateway = 14;
 }
 message SignedGatewayTicket {
     string alg = 1;

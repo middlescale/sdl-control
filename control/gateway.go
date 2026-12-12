@@ -17,6 +17,7 @@ import (
 	"sdl-control/config"
 	"sdl-control/protocol"
 	"sdl-control/protocol/pb"
+	"sdl-control/util"
 )
 
 func (c *Controller) HandleGatewayReportPacket(packet *protocol.Packet) (*protocol.Packet, error) {
@@ -598,11 +599,23 @@ func (c *Controller) buildGatewayAccessGrantForNode(
 	graceSecs uint32,
 	policyRev uint64,
 ) *pb.GatewayAccessGrant {
+	authGroup := networkKey
+	if strings.HasPrefix(networkKey, personalNetworkPrefix) {
+		if separator := strings.LastIndexByte(networkKey, '@'); separator >= 0 {
+			authGroup = networkKey[separator+1:]
+		}
+	}
+	gateway, _, err := c.resolveGroupNetworkConfig(authGroup)
+	if err != nil || gateway.To4() == nil || gateway.IsUnspecified() {
+		log.Warnf("skip gateway grant: no configured IPv4 gateway for group %q: %v", authGroup, err)
+		return nil
+	}
 	ticket, err := newGatewayTicket(
 		c.cfg.GatewayTicketSecret,
 		networkKey,
 		deviceID,
 		virtualIP,
+		util.IpToUint32(gateway),
 		sessionID,
 		policyRev,
 		[]string{node.GatewayID},
@@ -887,6 +900,7 @@ func newGatewayTicket(
 	networkKey string,
 	deviceID string,
 	virtualIP uint32,
+	virtualGateway uint32,
 	sessionID uint64,
 	policyRevision uint64,
 	gatewayIDs []string,
@@ -908,6 +922,7 @@ func newGatewayTicket(
 		NetworkKey:      networkKey,
 		DeviceId:        deviceID,
 		VirtualIp:       virtualIP,
+		VirtualGateway:  virtualGateway,
 		SessionId:       sessionID,
 		PolicyRevision:  policyRevision,
 		GatewayIds:      append([]string{}, gatewayIDs...),
