@@ -2618,6 +2618,35 @@ func TestGatewayReportAndRegistrationGrant(t *testing.T) {
 	}
 }
 
+func TestGatewayUDPGrantRequiresV2OnBothEnds(t *testing.T) {
+	udpV2 := &pb.GatewayAccessGrant{
+		GatewayId: "udp-v2", GatewayCapabilities: []string{capabilityGatewayUDPV2},
+		GatewayChannel: &pb.GatewayChannel{Kind: pb.GatewayChannelKind_GATEWAY_CHANNEL_UDP},
+	}
+	udpOld := &pb.GatewayAccessGrant{
+		GatewayId:      "udp-old",
+		GatewayChannel: &pb.GatewayChannel{Kind: pb.GatewayChannelKind_GATEWAY_CHANNEL_UDP},
+	}
+	quic := &pb.GatewayAccessGrant{GatewayId: "quic", GatewayChannel: &pb.GatewayChannel{Kind: pb.GatewayChannelKind_GATEWAY_CHANNEL_QUIC}}
+	https := &pb.GatewayAccessGrant{GatewayId: "https", GatewayChannel: &pb.GatewayChannel{Kind: pb.GatewayChannelKind_GATEWAY_CHANNEL_HTTPS}}
+	for _, tc := range []struct {
+		caps []string
+		want string
+	}{
+		{nil, "quic,https"},
+		{[]string{capabilityGatewayUDPV2}, "udp-v2,quic,https"},
+	} {
+		got := filterCompatibleGatewayGrants([]*pb.GatewayAccessGrant{udpOld, udpV2, quic, https}, negotiateHandshakeCapabilities(tc.caps))
+		var ids []string
+		for _, grant := range got {
+			ids = append(ids, grant.GetGatewayId())
+		}
+		if joined := strings.Join(ids, ","); joined != tc.want {
+			t.Errorf("capabilities %v: grants %q, want %q", tc.caps, joined, tc.want)
+		}
+	}
+}
+
 func TestGatewayReportVersionAppearsInAdminList(t *testing.T) {
 	ctrl := newTestController(t)
 	defer ctrl.Stop()
@@ -2954,7 +2983,7 @@ func TestGatewayReportCarriesUDPIdentityInChannelAndGrant(t *testing.T) {
 		t,
 		testGatewayTicketSecret,
 		"gw-default",
-		[]string{"udp_blind_relay_v1"},
+		[]string{capabilityGatewayUDPV2},
 		[]*pb.GatewayChannel{{
 			Kind:         pb.GatewayChannelKind_GATEWAY_CHANNEL_UDP,
 			Addr:         "udp://gateway.middlescale.net:29901",
@@ -2977,6 +3006,23 @@ func TestGatewayReportCarriesUDPIdentityInChannelAndGrant(t *testing.T) {
 	}
 
 	regResp := mustRegister(t, ctrl, newBaseRegisterReq("dev-gw-udp", "node-gw-udp"), &net.UDPAddr{IP: net.ParseIP("1.1.1.41"), Port: 4141})
+	legacyReq := newBaseRegisterReq("dev-gw-udp-legacy", "node-gw-udp-legacy")
+	ensureAuthed(t, ctrl, legacyReq.GetToken(), legacyReq.GetDeviceId(), legacyReq.GetDevicePubKey())
+	legacyPacket, err := registerWithHandshake(
+		ctrl, newRegistrationPacket(t, legacyReq),
+		&net.UDPAddr{IP: net.ParseIP("1.1.1.42"), Port: 4142},
+		testHandshake(t, ctrl, capabilityUDPEndpointReportV1),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacyResp pb.RegistrationResponse
+	if err := proto.Unmarshal(legacyPacket.Payload, &legacyResp); err != nil {
+		t.Fatal(err)
+	}
+	if legacyResp.GetVirtualIp() == 0 || legacyResp.GetGatewayAccessGrant() != nil || len(legacyResp.GetGatewayAccessGrants()) != 0 {
+		t.Fatal("legacy client should register successfully without a UDP grant")
+	}
 	channel := regResp.GetGatewayAccessGrant().GetGatewayChannel()
 	if channel == nil {
 		t.Fatal("expected UDP gateway channel in grant")
@@ -3503,7 +3549,7 @@ func TestStaleGatewayIsRetainedForExistingClientButNotAssignedToNewClient(t *tes
 	ctrl.gatewayMu.Unlock()
 
 	firstNetworkKey := NewNetworkIdentity(firstReq.GetToken(), "").Key()
-	existingGrants, _ := ctrl.buildGatewayAccessGrantsForExistingClient(firstNetworkKey, firstResp.GetVirtualIp(), firstReq.GetDeviceId())
+	existingGrants, _ := ctrl.buildGatewayAccessGrantsForExistingClient(firstNetworkKey, firstResp.GetVirtualIp(), firstReq.GetDeviceId(), []string{capabilityGatewayUDPV2})
 	if len(existingGrants) != 2 {
 		t.Fatalf("expected existing client to retain stale gateway grant, got %d grants", len(existingGrants))
 	}
@@ -3525,6 +3571,7 @@ func TestStaleGatewayIsRetainedForExistingClientButNotAssignedToNewClient(t *tes
 		firstReq.GetDeviceId(),
 		staleSessionID,
 		false,
+		[]string{capabilityGatewayUDPV2},
 	)
 	if len(refreshedGrants) != 2 {
 		t.Fatalf("expected refresh to retain stale gateway grant, got %d grants", len(refreshedGrants))
@@ -3607,7 +3654,7 @@ func TestDelistRemovesRetainedStaleGatewayGrant(t *testing.T) {
 	if err := ctrl.DelistGatewayNodeByID("jp-1"); err != nil {
 		t.Fatalf("DelistGatewayNodeByID failed: %v", err)
 	}
-	grants, _ := ctrl.buildGatewayAccessGrantsForExistingClient(NewNetworkIdentity(regReq.GetToken(), "").Key(), regResp.GetVirtualIp(), regReq.GetDeviceId())
+	grants, _ := ctrl.buildGatewayAccessGrantsForExistingClient(NewNetworkIdentity(regReq.GetToken(), "").Key(), regResp.GetVirtualIp(), regReq.GetDeviceId(), []string{capabilityGatewayUDPV2})
 	if len(grants) != 1 || grants[0].GetGatewayId() != "gw-default" {
 		t.Fatalf("expected delist to revoke stale gateway grant, got %+v", grants)
 	}
@@ -4394,7 +4441,7 @@ func registerWithHandshake(ctrl *Controller, request *protocol.Packet, remoteAdd
 func testHandshake(t *testing.T, ctrl *Controller, capabilities ...string) *pb.HandshakeResponse {
 	t.Helper()
 	if len(capabilities) == 0 {
-		capabilities = []string{"udp_endpoint_report_v1", "punch_coord_v1", "gateway_ticket_v1"}
+		capabilities = []string{"udp_endpoint_report_v1", "punch_coord_v1", "gateway_ticket_v1", capabilityGatewayUDPV2}
 	}
 	req := &pb.HandshakeRequest{
 		Version:      "test-client",

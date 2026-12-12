@@ -353,11 +353,11 @@ func (c *Controller) buildGatewayAccessGrantsWithPolicyRev(networkKey string, vi
 	return grants, policyRev
 }
 
-func (c *Controller) buildGatewayAccessGrantsForExistingClient(networkKey string, virtualIP uint32, deviceID string) ([]*pb.GatewayAccessGrant, uint64) {
+func (c *Controller) buildGatewayAccessGrantsForExistingClient(networkKey string, virtualIP uint32, deviceID string, clientCapabilities []string) ([]*pb.GatewayAccessGrant, uint64) {
 	grants, policyRev, _ := c.buildGatewayAccessGrantsLocked(networkKey, virtualIP, deviceID, gatewayGrantBuildOptions{
 		retainExisting: true,
 	})
-	return grants, policyRev
+	return filterCompatibleGatewayGrants(grants, clientCapabilities), policyRev
 }
 
 func (c *Controller) buildGatewayAccessGrantsForRefresh(
@@ -366,13 +366,29 @@ func (c *Controller) buildGatewayAccessGrantsForRefresh(
 	deviceID string,
 	lastSessionID uint64,
 	forceReissue bool,
+	clientCapabilities []string,
 ) ([]*pb.GatewayAccessGrant, uint64, bool) {
-	return c.buildGatewayAccessGrantsLocked(networkKey, virtualIP, deviceID, gatewayGrantBuildOptions{
+	grants, policyRev, changed := c.buildGatewayAccessGrantsLocked(networkKey, virtualIP, deviceID, gatewayGrantBuildOptions{
 		lastSessionID:  lastSessionID,
 		forceReissue:   forceReissue,
 		refresh:        true,
 		retainExisting: true,
 	})
+	return filterCompatibleGatewayGrants(grants, clientCapabilities), policyRev, changed
+}
+
+// Filter both live and retained grants at delivery, without modifying cached grants.
+func filterCompatibleGatewayGrants(grants []*pb.GatewayAccessGrant, clientCapabilities []string) []*pb.GatewayAccessGrant {
+	clientUDPV2 := hasCapability(clientCapabilities, capabilityGatewayUDPV2)
+	kept := grants[:0]
+	for _, grant := range grants {
+		if grant.GetGatewayChannel().GetKind() == pb.GatewayChannelKind_GATEWAY_CHANNEL_UDP &&
+			(!clientUDPV2 || !hasCapability(grant.GetGatewayCapabilities(), capabilityGatewayUDPV2)) {
+			continue
+		}
+		kept = append(kept, grant)
+	}
+	return kept
 }
 
 func (c *Controller) buildGatewayAccessGrantsLocked(

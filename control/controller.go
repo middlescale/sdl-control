@@ -160,9 +160,11 @@ var supportedHandshakeCapabilities = map[string]struct{}{
 	"udp_endpoint_report_v1": {},
 	"punch_coord_v1":         {},
 	"gateway_ticket_v1":      {},
+	capabilityGatewayUDPV2:   {},
 }
 
 const capabilityUDPEndpointReportV1 = "udp_endpoint_report_v1"
+const capabilityGatewayUDPV2 = "gateway_udp_v2"
 
 func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 	if cfg == nil {

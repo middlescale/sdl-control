@@ -205,7 +205,7 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	c.nc.TouchCipherSession(remoteAddr)
 	netInfo.Epoch++
 	registrationResp.VirtualIp = virtualIP
-	gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(networkIdentity.Key(), virtualIP, registration.GetDeviceId())
+	gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(networkIdentity.Key(), virtualIP, registration.GetDeviceId(), negotiatedCapabilities)
 	registrationResp.GatewayAccessGrant = selectPrimaryGatewayGrant(gatewayGrants)
 	registrationResp.GatewayAccessGrants = gatewayGrants
 	registrationResp.GatewayPolicyRev = gatewayPolicyRev
@@ -510,7 +510,7 @@ func (c *Controller) HandlePullDeviceListPacketInNetwork(request *protocol.Packe
 			routeNetworkKey = clientNetworkKey(client, "")
 		}
 		c.enrichDeviceInfoListExitNodes(routeNetworkKey, deviceList.DeviceInfoList)
-		deviceList.GatewayAccessGrants, deviceList.GatewayPolicyRev = c.buildGatewayAccessGrantsForExistingClient(routeNetworkKey, selfIP, client.DeviceId)
+		deviceList.GatewayAccessGrants, deviceList.GatewayPolicyRev = c.buildGatewayAccessGrantsForExistingClient(routeNetworkKey, selfIP, client.DeviceId, client.Capabilities)
 	}
 	payload, err := proto.Marshal(deviceList)
 	if err != nil {
@@ -578,7 +578,7 @@ func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetwork(networkKey
 				continue
 			}
 			targetNetworkKey := clientNetworkKey(targetClient, network.Group)
-			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId)
+			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
 			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 			packet, err := c.buildPushDeviceListPacket(
@@ -615,7 +615,7 @@ func (c *Controller) BuildPushDeviceListPacketsForGatewayChange() ([]*protocol.P
 				continue
 			}
 			targetNetworkKey := clientNetworkKey(targetClient, network.Group)
-			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId)
+			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
 			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 			packet, err := c.buildPushDeviceListPacket(
@@ -812,7 +812,8 @@ func (c *Controller) HandleRefreshGatewayGrantPacketInNetwork(request *protocol.
 	if srcIP := request.SrcIP.To4(); srcIP == nil || util.IpToUint32(srcIP) != req.GetVirtualIp() {
 		return nil, fmt.Errorf("refresh gateway grant source mismatch")
 	}
-	if !c.clientOwnsVirtualIPInNetwork(networkKey, req.GetVirtualIp(), req.GetDeviceId()) {
+	client, ok := c.nc.FindClientByVirtualIPInNetwork(networkKey, req.GetVirtualIp())
+	if !ok || client.DeviceId != req.GetDeviceId() {
 		return nil, fmt.Errorf("refresh gateway grant device mismatch")
 	}
 
@@ -827,6 +828,7 @@ func (c *Controller) HandleRefreshGatewayGrantPacketInNetwork(request *protocol.
 		req.GetDeviceId(),
 		req.GetLastSessionId(),
 		req.GetForceReissue(),
+		client.Capabilities,
 	)
 	if len(grants) > 0 {
 		resp.GatewayPolicyRev = gatewayPolicyRev
