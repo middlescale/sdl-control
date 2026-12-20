@@ -44,6 +44,7 @@ type adminRequest struct {
 }
 
 type adminResponse struct {
+	ControlTraffic json.RawMessage `json:"control_traffic,omitempty"`
 	OK             bool            `json:"ok"`
 	Version        string          `json:"version,omitempty"`
 	UserID         string          `json:"user_id,omitempty"`
@@ -130,6 +131,11 @@ func main() {
 
 	var req adminRequest
 	switch args[0] {
+	case "control-traffic":
+		if len(args) != 1 {
+			fatalUsage()
+		}
+		req = adminRequest{Action: "control_traffic"}
 	case "version":
 		if len(args) != 1 {
 			fatalUsage()
@@ -180,6 +186,8 @@ func main() {
 
 func writeResponse(stdout, stderr io.Writer, action string, resp adminResponse) error {
 	switch action {
+	case "control_traffic":
+		return writeJSON(stdout, resp.ControlTraffic)
 	case "version":
 		fmt.Fprintln(stdout, valueOrDash(resp.Version))
 	case "create_user":
@@ -767,6 +775,7 @@ func call(socket string, req adminRequest) adminResponse {
 func fatalUsage() {
 	fmt.Fprintln(os.Stderr, "usage:")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] version")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] control-traffic")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] user create --id/-u user1 [--group/-g sales.ms.net]")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] user list [--id/-u 'user-*'] [--name/-n huang]")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] device list --id/-u u-1")

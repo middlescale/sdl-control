@@ -43,8 +43,10 @@ func (s *sessionStream) Write(payload []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := writeFramedWriter(s.rawWriter, payload); err != nil {
+		controlTraffic.record("write_failed", payload)
 		return 0, err
 	}
+	controlTraffic.record("written", payload)
 	return len(payload), nil
 }
 
@@ -408,6 +410,7 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 				log.Printf("Unmarshal packet error: %v", err)
 				continue
 			}
+			controlTraffic.record("received", packetRaw)
 			packet.RouteNetworkKey = sessionNetworkKey
 			nowMs := time.Now().UnixMilli()
 			if nowMs-lastSweepMs >= 1000 {

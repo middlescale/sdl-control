@@ -26,6 +26,7 @@ type adminRequest struct {
 }
 
 type adminResponse struct {
+	ControlTraffic *trafficSnapshot            `json:"control_traffic,omitempty"`
 	OK             bool                        `json:"ok"`
 	Version        string                      `json:"version,omitempty"`
 	UserID         string                      `json:"user_id,omitempty"`

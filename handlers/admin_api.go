@@ -13,6 +13,8 @@ import (
 
 func executeAdminRequest(ctrl *control.Controller, version string, req adminRequest) adminResponse {
 	switch req.Action {
+	case "control_traffic":
+		return adminResponse{OK: true, ControlTraffic: controlTraffic.snapshot()}
 	case "version":
 		return adminResponse{OK: true, Version: strings.TrimSpace(version)}
 	case "create_user":
