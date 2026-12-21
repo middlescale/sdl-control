@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"fmt"
@@ -52,6 +53,8 @@ type Controller struct {
 	debugStore               *DebugSnapshotStore
 	activeDebugWatches       map[uint64]DebugWatchSession
 	activeDebugWatchByDevice map[string]uint64
+
+	manifestShadow *manifestShadowManager
 }
 
 type GatewayNodeInfo struct {
@@ -161,6 +164,7 @@ var supportedHandshakeCapabilities = map[string]struct{}{
 	"punch_coord_v1":         {},
 	"gateway_ticket_v1":      {},
 	capabilityGatewayUDPV2:   {},
+	ManifestShadowCapability: {},
 }
 
 const capabilityUDPEndpointReportV1 = "udp_endpoint_report_v1"
@@ -193,7 +197,7 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 	if err := debugStore.sealExisting(); err != nil {
 		return nil, fmt.Errorf("protect debug storage: %w", err)
 	}
-	return &Controller{
+	ctrl := &Controller{
 		pgStore: pgStore,
 		nc: NetworkControl{
 			VirtualNetwork:       *NewExpireMap[string, *NetworkInfo](7 * 24 * time.Hour),
@@ -221,7 +225,14 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		debugStore:               debugStore,
 		activeDebugWatches:       make(map[uint64]DebugWatchSession),
 		activeDebugWatchByDevice: make(map[string]uint64),
-	}, nil
+		manifestShadow:           newManifestShadowManagerFromEnv(),
+	}
+	if pgStore != nil && ctrl.manifestShadow.IsEnabled() {
+		ctx, cancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
+		ctrl.WarmupManifestShadowHints(ctx)
+		cancel()
+	}
+	return ctrl, nil
 }
 
 type umSnapshotStore interface {

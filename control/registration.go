@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,11 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet) (*protoco
 		return nil, err
 	}
 	negotiatedCapabilities := negotiateHandshakeCapabilities(req.GetCapabilities())
+	if !c.ManifestShadowEnabled() {
+		negotiatedCapabilities = slices.DeleteFunc(negotiatedCapabilities, func(capability string) bool {
+			return capability == ManifestShadowCapability
+		})
+	}
 	registrationNonce := make([]byte, registrationNonceLen)
 	if _, err := rand.Read(registrationNonce); err != nil {
 		return nil, fmt.Errorf("generate registration nonce failed: %w", err)
@@ -160,7 +166,12 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	registrationResp.DnsProfile = c.BuildClientDNSProfile(authGroup)
 
 	c.nc.VirtualNetwork.mutex.Lock()
-	defer c.nc.VirtualNetwork.mutex.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			c.nc.VirtualNetwork.mutex.Unlock()
+		}
+	}()
 
 	netInfo, netInfoExist := c.nc.VirtualNetwork.data[networkIdentity.Key()]
 	if !netInfoExist {
@@ -212,6 +223,16 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	registrationResp.Epoch = uint32(netInfo.Epoch)
 	registrationResp.DeviceInfoList = buildDeviceInfoList(netInfo.Clients, virtualIP)
 	c.enrichDeviceInfoListExitNodesFromClients(registrationResp.DeviceInfoList, netInfo.Clients)
+
+	c.nc.VirtualNetwork.mutex.Unlock()
+	locked = false
+	if len(registration.GetRegistrationSignature()) != 0 {
+		if hint := c.captureShadowRegistration(networkIdentity.Key(), registration.GetDeviceId(),
+			virtualIP, registration.GetDevicePubKey(), authRecord.AuthExpireAt); hint != nil &&
+			hasCapability(negotiatedCapabilities, ManifestShadowCapability) {
+			registrationResp.ManifestShadowHint = hint
+		}
+	}
 
 	respBytes, err := proto.Marshal(registrationResp)
 	if err != nil {
@@ -297,6 +318,9 @@ func (c *Controller) HandleDeviceRenamePacket(request *protocol.Packet) (*protoc
 			Reason:    err.Error(),
 		})
 		return resp, 0, packetErr
+	}
+	if rec, ok := c.UMGetAuthedDevice(groupName, deviceID); ok {
+		c.NotifyShadowAuthorityChanged(NewNetworkIdentity(rec.GroupName, rec.UserID).Key())
 	}
 	resp, err := c.buildServicePacket(request, protocol.AppProtoDeviceRenameResponse, &pb.DeviceRenameResponse{
 		RequestId:   req.GetRequestId(),
@@ -511,6 +535,7 @@ func (c *Controller) HandlePullDeviceListPacketInNetwork(request *protocol.Packe
 		}
 		c.enrichDeviceInfoListExitNodes(routeNetworkKey, deviceList.DeviceInfoList)
 		deviceList.GatewayAccessGrants, deviceList.GatewayPolicyRev = c.buildGatewayAccessGrantsForExistingClient(routeNetworkKey, selfIP, client.DeviceId, client.Capabilities)
+		deviceList.ManifestShadowHint = c.ManifestShadowHintForNetwork(routeNetworkKey, client.Capabilities)
 	}
 	payload, err := proto.Marshal(deviceList)
 	if err != nil {
@@ -588,6 +613,7 @@ func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetwork(networkKey
 				deviceInfoList,
 				gatewayGrants,
 				gatewayPolicyRev,
+				c.ManifestShadowHintForNetwork(targetNetworkKey, targetClient.Capabilities),
 			)
 			if err != nil {
 				buildErr = err
@@ -625,6 +651,7 @@ func (c *Controller) BuildPushDeviceListPacketsForGatewayChange() ([]*protocol.P
 				deviceInfoList,
 				gatewayGrants,
 				gatewayPolicyRev,
+				c.ManifestShadowHintForNetwork(targetNetworkKey, targetClient.Capabilities),
 			)
 			if err != nil {
 				buildErr = err
@@ -657,12 +684,14 @@ func (c *Controller) buildPushDeviceListPacket(
 	deviceInfoList []*pb.DeviceInfo,
 	gatewayGrants []*pb.GatewayAccessGrant,
 	gatewayPolicyRev uint64,
+	manifestHint *pb.ManifestShadowHint,
 ) (*protocol.Packet, error) {
 	push := &pb.DeviceList{
 		Epoch:               epoch,
 		DeviceInfoList:      deviceInfoList,
 		GatewayAccessGrants: gatewayGrants,
 		GatewayPolicyRev:    gatewayPolicyRev,
+		ManifestShadowHint:  manifestHint,
 	}
 	payload, err := proto.Marshal(push)
 	if err != nil {

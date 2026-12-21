@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"time"
@@ -51,6 +52,7 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 		if err := ctrl.ApproveGatewayNodeByID(gatewayID); err != nil {
 			return adminResponse{OK: false, Error: err.Error()}
 		}
+		ctrl.NotifyShadowAuthorityChanged()
 		if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForGatewayChangeIfNeeded(); pushErr != nil {
 			log.Errorf("BuildPushDeviceListPacketsForGatewayChangeIfNeeded error: %v", pushErr)
 		} else {
@@ -72,6 +74,7 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 		if err := ctrl.DelistGatewayNodeByID(gatewayID); err != nil {
 			return adminResponse{OK: false, Error: err.Error()}
 		}
+		ctrl.NotifyShadowAuthorityChanged()
 		if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForGatewayChangeIfNeeded(); pushErr != nil {
 			log.Errorf("BuildPushDeviceListPacketsForGatewayChangeIfNeeded error: %v", pushErr)
 		} else {
@@ -98,6 +101,7 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 		if err != nil {
 			return adminResponse{OK: false, Error: err.Error()}
 		}
+		ctrl.NotifyShadowAuthorityChanged()
 		if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForAuthedDeviceChange(userID, deviceID); pushErr != nil {
 			log.Errorf("BuildPushDeviceListPacketsForAuthedDeviceChange error: %v", pushErr)
 		} else {
@@ -115,6 +119,7 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 		if err := ctrl.RevokeExitNode(strings.TrimSpace(req.UserID), strings.TrimSpace(req.DeviceID)); err != nil {
 			return adminResponse{OK: false, Error: err.Error()}
 		}
+		ctrl.NotifyShadowAuthorityChanged()
 		if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForAuthedDeviceChange(strings.TrimSpace(req.UserID), strings.TrimSpace(req.DeviceID)); pushErr != nil {
 			log.Errorf("BuildPushDeviceListPacketsForAuthedDeviceChange error: %v", pushErr)
 		} else {
@@ -153,6 +158,7 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 		if err != nil {
 			return adminResponse{OK: false, Error: err.Error()}
 		}
+		ctrl.NotifyShadowAuthorityChanged()
 		devices := ctrl.ListDevices(userID)
 		return adminResponse{
 			OK:             true,
@@ -169,6 +175,7 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 		if err != nil {
 			return adminResponse{OK: false, Error: err.Error()}
 		}
+		ctrl.NotifyShadowAuthorityChanged()
 		if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForGatewayChange(); pushErr != nil {
 			log.Errorf("BuildPushDeviceListPacketsForGatewayChange error: %v", pushErr)
 		} else {
@@ -197,6 +204,7 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 		if err != nil {
 			return adminResponse{OK: false, Error: err.Error()}
 		}
+		ctrl.NotifyShadowAuthorityChanged(control.NewNetworkIdentity(renamed.GroupName, renamed.UserID).Key())
 		if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForGatewayChange(); pushErr != nil {
 			log.Errorf("BuildPushDeviceListPacketsForGatewayChange error: %v", pushErr)
 		} else {
@@ -305,6 +313,66 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 			return adminResponse{OK: false, Error: err.Error()}
 		}
 		return adminResponse{OK: true, DebugWatchID: result.WatchID, DebugPath: result.SavedPath}
+	case "manifest_shadow_status":
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		status := ctrl.ManifestShadowStatus(ctx)
+		return adminResponse{OK: true, ManifestShadow: &status}
+	case "manifest_shadow_provision":
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if strings.TrimSpace(req.NetworkKey) != "" {
+			id, _, err := ctrl.ProvisionShadowNetworkInstance(ctx, strings.TrimSpace(req.NetworkKey), strings.TrimSpace(req.InstanceID))
+			if err != nil {
+				return adminResponse{OK: false, Error: err.Error()}
+			}
+			status := ctrl.ManifestShadowStatus(ctx)
+			return adminResponse{OK: true, Provisioned: map[string]string{strings.TrimSpace(req.NetworkKey): id}, ManifestShadow: &status}
+		}
+		provisioned, err := ctrl.BackfillShadowNetworkInstances(ctx)
+		if err != nil {
+			return adminResponse{OK: false, Error: err.Error()}
+		}
+		status := ctrl.ManifestShadowStatus(ctx)
+		return adminResponse{OK: true, Provisioned: provisioned, ManifestShadow: &status}
+	case "manifest_shadow_retire":
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		id, err := ctrl.RetireShadowNetworkInstance(ctx, strings.TrimSpace(req.NetworkKey))
+		if err != nil {
+			return adminResponse{OK: false, Error: err.Error()}
+		}
+		status := ctrl.ManifestShadowStatus(ctx)
+		return adminResponse{OK: true, Provisioned: map[string]string{strings.TrimSpace(req.NetworkKey): id}, ManifestShadow: &status}
+	case "manifest_shadow_publish":
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := ctrl.PublishShadowManifest(ctx, strings.TrimSpace(req.NetworkKey), req.ForceRenew); err != nil {
+			status := ctrl.ManifestShadowStatus(ctx)
+			return adminResponse{OK: false, Error: err.Error(), ManifestShadow: &status}
+		}
+		status := ctrl.ManifestShadowStatus(ctx)
+		return adminResponse{OK: true, ManifestShadow: &status}
+	case "manifest_shadow_record_binding":
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := ctrl.RecordAdminShadowBinding(ctx, strings.TrimSpace(req.NetworkKey), strings.TrimSpace(req.DeviceID), strings.TrimSpace(req.VirtualIP), strings.TrimSpace(req.DevicePubKey)); err != nil {
+			status := ctrl.ManifestShadowStatus(ctx)
+			return adminResponse{OK: false, Error: err.Error(), ManifestShadow: &status}
+		}
+		status := ctrl.ManifestShadowStatus(ctx)
+		return adminResponse{OK: true, ManifestShadow: &status}
+	case "manifest_shadow_set_enabled":
+		if req.Enabled == nil {
+			return adminResponse{OK: false, Error: "enabled boolean is required"}
+		}
+		if err := ctrl.SetManifestShadowEnabled(*req.Enabled); err != nil {
+			return adminResponse{OK: false, Error: err.Error()}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		status := ctrl.ManifestShadowStatus(ctx)
+		return adminResponse{OK: true, ManifestShadow: &status}
 	default:
 		return adminResponse{OK: false, Error: "unsupported action"}
 	}

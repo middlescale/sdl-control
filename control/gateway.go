@@ -171,8 +171,13 @@ func (c *Controller) buildGatewayReportAck(packet *protocol.Packet, ack *pb.Gate
 
 func (c *Controller) ApproveGatewayNode(gatewayID, endpoint string) {
 	c.gatewayMu.Lock()
+	prev, existed := c.gatewayAllow[gatewayID]
+	changed := !existed || prev != endpoint
 	c.gatewayAllow[gatewayID] = endpoint
 	c.persistGatewayApprovalLocked()
+	if changed {
+		c.invalidateGatewayShadowAuthorityLocked()
+	}
 	c.gatewayMu.Unlock()
 }
 
@@ -196,6 +201,7 @@ func (c *Controller) ApproveGatewayNodeByID(gatewayID string) error {
 	c.gatewayAllow[gatewayID] = seen.Endpoint
 	c.gatewayNodes[gatewayID] = seen
 	c.persistGatewayApprovalLocked()
+	c.invalidateGatewayShadowAuthorityLocked()
 	return nil
 }
 
@@ -222,6 +228,9 @@ func (c *Controller) DelistGatewayNodeByID(gatewayID string) error {
 	delete(c.gatewayNodes, gatewayID)
 	c.deleteGatewayGrantCacheForGatewayLocked(gatewayID)
 	c.persistGatewayApprovalLocked()
+	if allowed {
+		c.invalidateGatewayShadowAuthorityLocked()
+	}
 	return nil
 }
 
@@ -320,6 +329,8 @@ func (c *Controller) RegisterGatewayNodeWithTransportVersion(
 		log.Warnf("skip gateway registration with no valid channels: gateway_id=%s", strings.TrimSpace(gatewayID))
 		return
 	}
+	prevEndpoint, existed := c.gatewayAllow[gatewayID]
+	allowChanged := !existed || prevEndpoint != endpoint
 	c.gatewayAllow[gatewayID] = endpoint
 	c.gatewayNodes[gatewayID] = GatewayNodeInfo{
 		GatewayID:    gatewayID,
@@ -331,7 +342,13 @@ func (c *Controller) RegisterGatewayNodeWithTransportVersion(
 	}
 	delete(c.gatewaySeen, gatewayID)
 	c.persistGatewayApprovalLocked()
+	if allowChanged {
+		c.invalidateGatewayShadowAuthorityLocked()
+	}
 	c.gatewayMu.Unlock()
+	if allowChanged {
+		c.NotifyShadowAuthorityChanged()
+	}
 }
 
 func (c *Controller) recordGatewaySeen(info GatewayNodeInfo) {

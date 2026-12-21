@@ -99,9 +99,11 @@ var adminReadActions = map[string]bool{
 	"list_device":    true,
 	"list_devices":   true,
 	"list_users":     true,
-	"dns_domains":    true,
-	"dns_snapshot":   true,
-	"version":        true,
+	"dns_domains":            true,
+	"dns_snapshot":           true,
+	"version":                true,
+	"manifest_shadow_status": true,
+	"control_traffic":        true,
 }
 
 func adminHTTPHandler(ctrl *control.Controller, version string) http.Handler {

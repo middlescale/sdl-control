@@ -23,6 +23,12 @@ type adminRequest struct {
 	TTLSeconds   int64    `json:"ttl_seconds,omitempty"`
 	TimeoutSec   int64    `json:"timeout_sec,omitempty"`
 	DurationSec  int64    `json:"duration_sec,omitempty"`
+	NetworkKey   string   `json:"network_key,omitempty"`
+	InstanceID   string   `json:"network_instance_id,omitempty"`
+	VirtualIP    string   `json:"virtual_ip,omitempty"`
+	DevicePubKey string   `json:"device_pub_key,omitempty"`
+	ForceRenew   bool     `json:"force_renew,omitempty"`
+	Enabled      *bool    `json:"enabled,omitempty"`
 }
 
 type adminResponse struct {
@@ -46,6 +52,8 @@ type adminResponse struct {
 	DebugResult    json.RawMessage             `json:"debug_result,omitempty"`
 	DebugPath      string                      `json:"debug_path,omitempty"`
 	DebugWatchID   uint64                      `json:"debug_watch_id,omitempty"`
-	UpdatedCount   int                         `json:"updated_count,omitempty"`
-	Error          string                      `json:"error,omitempty"`
+	UpdatedCount   int                                 `json:"updated_count,omitempty"`
+	ManifestShadow *control.ManifestShadowAdminStatus  `json:"manifest_shadow,omitempty"`
+	Provisioned    map[string]string                   `json:"provisioned,omitempty"`
+	Error          string                              `json:"error,omitempty"`
 }

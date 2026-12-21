@@ -165,6 +165,10 @@ func (s *PostgresUMStore) Save(snap UMSnapshot) error {
 		return fmt.Errorf("delete stale um_devices: %w", err)
 	}
 
+	affectedShadowNetworks, err := diffCertifiedDeviceNetworks(tx, snap.CertifiedDevices)
+	if err != nil {
+		return fmt.Errorf("diff um_certified_devices: %w", err)
+	}
 	for _, c := range snap.CertifiedDevices {
 		if _, err := tx.Exec(`INSERT INTO um_certified_devices (group_name, device_id, user_id, display_name, pub_key_hex, authed_at, auth_expire_at) VALUES ($1,$2,$3,$4,$5,$6,$7)
 			ON CONFLICT (group_name, device_id) DO UPDATE SET user_id = EXCLUDED.user_id, display_name = EXCLUDED.display_name, pub_key_hex = EXCLUDED.pub_key_hex, authed_at = EXCLUDED.authed_at, auth_expire_at = EXCLUDED.auth_expire_at`,
@@ -174,6 +178,11 @@ func (s *PostgresUMStore) Save(snap UMSnapshot) error {
 	}
 	if err := deleteMissingCertifiedDevices(tx, snap.CertifiedDevices); err != nil {
 		return fmt.Errorf("delete stale um_certified_devices: %w", err)
+	}
+	if len(affectedShadowNetworks) > 0 {
+		if err := bumpShadowInputSeqInTx(tx, affectedShadowNetworks); err != nil {
+			return fmt.Errorf("invalidate shadow manifest instances: %w", err)
+		}
 	}
 
 	for _, p := range snap.Policies {
@@ -295,6 +304,80 @@ func deleteMissingCertifiedDevices(tx *sql.Tx, keep map[string]UMAuthDevice) err
 	}
 	for _, key := range missing {
 		if _, err := tx.Exec(`DELETE FROM um_certified_devices WHERE group_name = $1 AND device_id = $2`, key.groupName, key.deviceID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func diffCertifiedDeviceNetworks(tx *sql.Tx, next map[string]UMAuthDevice) ([]string, error) {
+	rows, err := tx.Query(`SELECT group_name, device_id, user_id, display_name, pub_key_hex, auth_expire_at FROM um_certified_devices`)
+	if err != nil {
+		return nil, err
+	}
+	existing := make(map[string]UMAuthDevice)
+	for rows.Next() {
+		var c UMAuthDevice
+		if err := rows.Scan(&c.GroupName, &c.DeviceID, &c.UserID, &c.DisplayName, &c.PubKeyHex, &c.AuthExpireAt); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		existing[authedDeviceKey(c.GroupName, c.DeviceID)] = c
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+
+	affected := make(map[string]struct{})
+	mark := func(c UMAuthDevice) {
+		if id := NewNetworkIdentity(c.GroupName, c.UserID); !id.IsZero() {
+			affected[id.Key()] = struct{}{}
+		}
+	}
+	for k, prev := range existing {
+		cur, ok := next[k]
+		if !ok {
+			mark(prev)
+			continue
+		}
+		if prev.UserID != cur.UserID ||
+			prev.DisplayName != cur.DisplayName ||
+			prev.PubKeyHex != cur.PubKeyHex ||
+			prev.AuthExpireAt.UnixMilli() != cur.AuthExpireAt.UnixMilli() {
+			mark(prev)
+			mark(cur)
+		}
+	}
+	for k, cur := range next {
+		if _, ok := existing[k]; !ok {
+			mark(cur)
+		}
+	}
+	out := make([]string, 0, len(affected))
+	for nk := range affected {
+		out = append(out, nk)
+	}
+	return out, nil
+}
+
+func bumpShadowInputSeqInTx(tx *sql.Tx, networkKeys []string) error {
+	var exists bool
+	if err := tx.QueryRow(`SELECT to_regclass('public.um_network_instances') IS NOT NULL`).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	for _, nk := range networkKeys {
+		if _, err := tx.Exec(`
+			UPDATE um_network_instances
+			SET shadow_input_seq = shadow_input_seq + 1
+			WHERE network_key = $1 AND retired_at IS NULL
+		`, nk); err != nil {
 			return err
 		}
 	}

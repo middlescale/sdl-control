@@ -39,6 +39,9 @@ func (s *Store) ApplyMigrations() error {
 		return fmt.Errorf("begin schema migration tx: %w", err)
 	}
 	defer tx.Rollback()
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock(7364676961)`); err != nil {
+		return fmt.Errorf("acquire schema migration lock: %w", err)
+	}
 	if _, err := tx.Exec(migrationTableDDL); err != nil {
 		return fmt.Errorf("ensure schema_migrations table: %w", err)
 	}

@@ -136,7 +136,13 @@ func (c *Controller) UMValidateDeviceAuth(userID string, groupName string, devic
 }
 
 func (c *Controller) UMAuthDevice(userID string, groupName string, deviceID string, ticket string, pubKey []byte) (UMAuthDevice, error) {
-	return c.um.AuthDevice(userID, groupName, deviceID, ticket, pubKey)
+	rec, err := c.um.AuthDevice(userID, groupName, deviceID, ticket, pubKey)
+	if err == nil && c.manifestShadow != nil {
+		if id := NewNetworkIdentity(rec.GroupName, rec.UserID); !id.IsZero() {
+			c.manifestShadow.invalidateAuthority(id.Key())
+		}
+	}
+	return rec, err
 }
 
 func (c *Controller) UMAssignAuthedDeviceDisplayName(groupName string, deviceID string, displayName string) (UMAuthDevice, error) {
@@ -156,7 +162,19 @@ func (c *Controller) UMCheckAuthedDevice(groupName string, deviceID string, pubK
 }
 
 func (c *Controller) UMSetAuthedDeviceDisplayName(groupName string, deviceID string, displayName string) error {
-	return c.um.SetAuthedDeviceDisplayName(groupName, deviceID, displayName)
+	if err := c.um.SetAuthedDeviceDisplayName(groupName, deviceID, displayName); err != nil {
+		return err
+	}
+	if c.manifestShadow != nil {
+		if rec, ok := c.um.GetAuthedDevice(groupName, deviceID); ok {
+			if id := NewNetworkIdentity(rec.GroupName, rec.UserID); !id.IsZero() {
+				c.manifestShadow.invalidateAuthority(id.Key())
+			}
+		} else {
+			c.manifestShadow.invalidateAuthority()
+		}
+	}
+	return nil
 }
 
 func (c *Controller) UMRenameAuthedDevice(userID string, groupName string, deviceID string, displayName string) (UMAuthDevice, error) {
@@ -170,7 +188,17 @@ func (c *Controller) UMExtendAuthedDeviceExpiry(
 	ttl time.Duration,
 	all bool,
 ) ([]UMAuthDevice, error) {
-	return c.um.ExtendAuthedDeviceExpiry(userID, groupName, deviceID, ttl, all)
+	updated, err := c.um.ExtendAuthedDeviceExpiry(userID, groupName, deviceID, ttl, all)
+	if err == nil && len(updated) > 0 && c.manifestShadow != nil {
+		keys := make([]string, 0, len(updated))
+		for _, rec := range updated {
+			if id := NewNetworkIdentity(rec.GroupName, rec.UserID); !id.IsZero() {
+				keys = append(keys, id.Key())
+			}
+		}
+		c.manifestShadow.invalidateAuthority(keys...)
+	}
+	return updated, err
 }
 
 func (c *Controller) UMDeleteAuthedDevice(userID string, groupName string, deviceID string) ([]UMAuthDevice, error) {
@@ -182,6 +210,15 @@ func (c *Controller) DeleteAuthedDevice(userID string, groupName string, deviceI
 	if err != nil {
 		return nil, err
 	}
+	if c.manifestShadow != nil {
+		keys := make([]string, 0, len(records))
+		for _, rec := range records {
+			if id := NewNetworkIdentity(rec.GroupName, rec.UserID); !id.IsZero() {
+				keys = append(keys, id.Key())
+			}
+		}
+		c.manifestShadow.invalidateAuthority(keys...)
+	}
 	c.removeAuthedDeviceRuntimeState(records)
 	return records, nil
 }
@@ -190,6 +227,11 @@ func (c *Controller) RenameAuthedDevice(userID string, groupName string, deviceI
 	record, err := c.UMRenameAuthedDevice(userID, groupName, deviceID, displayName)
 	if err != nil {
 		return UMAuthDevice{}, err
+	}
+	if c.manifestShadow != nil {
+		if id := NewNetworkIdentity(record.GroupName, record.UserID); !id.IsZero() {
+			c.manifestShadow.invalidateAuthority(id.Key())
+		}
 	}
 	c.updateAuthedDeviceRuntimeName(record)
 	return record, nil

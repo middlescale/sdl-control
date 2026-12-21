@@ -41,11 +41,19 @@ type adminRequest struct {
 	TTLSeconds   int64    `json:"ttl_seconds,omitempty"`
 	TimeoutSec   int64    `json:"timeout_sec,omitempty"`
 	DurationSec  int64    `json:"duration_sec,omitempty"`
+	NetworkKey   string   `json:"network_key,omitempty"`
+	InstanceID   string   `json:"network_instance_id,omitempty"`
+	VirtualIP    string   `json:"virtual_ip,omitempty"`
+	DevicePubKey string   `json:"device_pub_key,omitempty"`
+	ForceRenew   bool     `json:"force_renew,omitempty"`
+	Enabled      *bool    `json:"enabled,omitempty"`
 }
 
 type adminResponse struct {
-	ControlTraffic json.RawMessage `json:"control_traffic,omitempty"`
-	OK             bool            `json:"ok"`
+	ControlTraffic json.RawMessage   `json:"control_traffic,omitempty"`
+	ManifestShadow json.RawMessage   `json:"manifest_shadow,omitempty"`
+	Provisioned    map[string]string `json:"provisioned,omitempty"`
+	OK             bool              `json:"ok"`
 	Version        string          `json:"version,omitempty"`
 	UserID         string          `json:"user_id,omitempty"`
 	Name           string          `json:"name,omitempty"`
@@ -136,6 +144,8 @@ func main() {
 			fatalUsage()
 		}
 		req = adminRequest{Action: "control_traffic"}
+	case "manifest-shadow", "manifest_shadow":
+		req = parseManifestShadow(args[1:])
 	case "version":
 		if len(args) != 1 {
 			fatalUsage()
@@ -188,6 +198,9 @@ func writeResponse(stdout, stderr io.Writer, action string, resp adminResponse) 
 	switch action {
 	case "control_traffic":
 		return writeJSON(stdout, resp.ControlTraffic)
+	case "manifest_shadow_status", "manifest_shadow_provision", "manifest_shadow_retire",
+		"manifest_shadow_publish", "manifest_shadow_record_binding", "manifest_shadow_set_enabled":
+		return writeJSON(stdout, resp)
 	case "version":
 		fmt.Fprintln(stdout, valueOrDash(resp.Version))
 	case "create_user":
@@ -772,10 +785,56 @@ func call(socket string, req adminRequest) adminResponse {
 	return resp
 }
 
+func parseManifestShadow(args []string) adminRequest {
+	if len(args) == 0 {
+		fatalUsage()
+	}
+	sub := args[0]
+	fs := flag.NewFlagSet("manifest-shadow "+sub, flag.ExitOnError)
+	networkKey := fs.String("network", "", "network key")
+	instanceID := fs.String("instance-id", "", "optional network instance UUID")
+	deviceID := fs.String("device-id", "", "device id")
+	virtualIP := fs.String("vip", "", "virtual IPv4 address")
+	pubKeyHex := fs.String("pub-key", "", "raw 32-byte Ed25519 public key hex")
+	forceRenew := fs.Bool("force-renew", false, "force pure renewal")
+	_ = fs.Parse(args[1:])
+	switch sub {
+	case "status":
+		return adminRequest{Action: "manifest_shadow_status"}
+	case "provision":
+		return adminRequest{Action: "manifest_shadow_provision", NetworkKey: strings.TrimSpace(*networkKey), InstanceID: strings.TrimSpace(*instanceID)}
+	case "retire":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		return adminRequest{Action: "manifest_shadow_retire", NetworkKey: strings.TrimSpace(*networkKey)}
+	case "publish":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		return adminRequest{Action: "manifest_shadow_publish", NetworkKey: strings.TrimSpace(*networkKey), ForceRenew: *forceRenew}
+	case "record-binding":
+		if strings.TrimSpace(*networkKey) == "" || strings.TrimSpace(*deviceID) == "" || strings.TrimSpace(*virtualIP) == "" || strings.TrimSpace(*pubKeyHex) == "" {
+			fatalUsage()
+		}
+		return adminRequest{Action: "manifest_shadow_record_binding", NetworkKey: strings.TrimSpace(*networkKey), DeviceID: strings.TrimSpace(*deviceID), VirtualIP: strings.TrimSpace(*virtualIP), DevicePubKey: strings.TrimSpace(*pubKeyHex)}
+	case "enable":
+		v := true
+		return adminRequest{Action: "manifest_shadow_set_enabled", Enabled: &v}
+	case "disable":
+		v := false
+		return adminRequest{Action: "manifest_shadow_set_enabled", Enabled: &v}
+	default:
+		fatalUsage()
+		return adminRequest{}
+	}
+}
+
 func fatalUsage() {
 	fmt.Fprintln(os.Stderr, "usage:")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] version")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] control-traffic")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] manifest-shadow status|provision|retire|publish|record-binding|enable|disable")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] user create --id/-u user1 [--group/-g sales.ms.net]")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] user list [--id/-u 'user-*'] [--name/-n huang]")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] device list --id/-u u-1")

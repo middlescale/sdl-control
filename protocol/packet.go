@@ -128,6 +128,8 @@ const (
 	AppProtoDebugWatchStopRequest       AppProtocol = 33
 	AppProtoDebugWatchStopResponse      AppProtocol = 34
 	AppProtoDebugWatchEvent             AppProtocol = 35
+	AppProtoManifestShadowPull          AppProtocol = 36
+	AppProtoManifestShadowResponse      AppProtocol = 37
 	AppProtoUnknown                     AppProtocol = 255
 )
 
@@ -197,6 +199,10 @@ func AppProtocolFromUint8(val uint8) AppProtocol {
 		return AppProtoDebugWatchStopResponse
 	case 35:
 		return AppProtoDebugWatchEvent
+	case 36:
+		return AppProtoManifestShadowPull
+	case 37:
+		return AppProtoManifestShadowResponse
 	default:
 		return AppProtoUnknown
 	}

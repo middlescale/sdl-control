@@ -35,6 +35,9 @@ func (c *Controller) ApproveExitNode(userID, deviceID string) error {
 		c.exitNodeApproved[userID] = map[string]bool{}
 	}
 	c.exitNodeApproved[userID][deviceID] = true
+	if c.manifestShadow != nil {
+		c.manifestShadow.invalidateAuthority()
+	}
 	return nil
 }
 
@@ -122,6 +125,9 @@ func (c *Controller) RevokeExitNode(userID, deviceID string) error {
 	delete(devices, deviceID)
 	if len(devices) == 0 {
 		delete(c.exitNodeApproved, userID)
+	}
+	if c.manifestShadow != nil {
+		c.manifestShadow.invalidateAuthority()
 	}
 	return nil
 }

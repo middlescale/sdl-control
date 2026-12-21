@@ -12,6 +12,7 @@ import (
 	"sdl-control/protocol"
 	"sdl-control/protocol/pb"
 	"sdl-control/util"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -336,6 +337,9 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 	var sessionRegistered bool
 	var sessionVirtualIP uint32
 	var sessionDeviceID string
+	var manifestPullAllowed bool
+	var lastManifestPull time.Time
+	var lastManifestPullSeq uint64
 	sessionWriter := &sessionStream{
 		remoteAddr: remoteAddr.String(),
 		rawWriter:  session,
@@ -471,6 +475,8 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 					var regReq pb.RegistrationRequest
 					if unmarshalErr := proto.Unmarshal(packet.Payload, &regReq); unmarshalErr == nil {
 						sessionDeviceID = strings.TrimSpace(regReq.GetDeviceId())
+						manifestPullAllowed = len(regReq.GetRegistrationSignature()) > 0 &&
+							slices.Contains(sessionCapabilities, control.ManifestShadowCapability)
 					}
 					sessionRegistered = true
 					sessionVirtualIP = virtualIP
@@ -480,6 +486,35 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 					if err != nil {
 						log.Errorf("BuildPushDeviceListPacketsForPeerChange error: %v", err)
 						deferredPushPackets = nil
+					}
+				case protocol.AppProtoManifestShadowPull:
+					if !manifestPullAllowed || len(packet.Payload) != 0 ||
+						!requireRegisteredSession(packet, "ManifestShadowPull") {
+						continue
+					}
+					currentSeq := uint64(0)
+					if hint := ctrl.ManifestShadowHintForNetwork(sessionNetworkKey, sessionCapabilities); hint != nil {
+						currentSeq = hint.GetIssuanceSeq()
+					}
+					minInterval := 5 * time.Second
+					if currentSeq > 0 && currentSeq > lastManifestPullSeq {
+						minInterval = 500 * time.Millisecond
+					}
+					if !lastManifestPull.IsZero() && time.Since(lastManifestPull) < minInterval {
+						continue
+					}
+					lastManifestPull = time.Now()
+					envelope, err := ctrl.ReadShadowManifest(sessionNetworkKey, sessionVirtualIP, sessionDeviceID)
+					if err != nil {
+						continue
+					}
+					if currentSeq > 0 {
+						lastManifestPullSeq = currentSeq
+					}
+					respPacket = &protocol.Packet{
+						Proto: protocol.ProtocolService, AppProto: protocol.AppProtoManifestShadowResponse,
+						SourceTTL: protocol.MAX_TTL, TTL: protocol.MAX_TTL, SrcIP: packet.DstIP, DstIP: packet.SrcIP,
+						Payload: envelope,
 					}
 				case protocol.AppProtoPullDeviceList:
 					if !requireRegisteredSession(packet, "PullDeviceList") {

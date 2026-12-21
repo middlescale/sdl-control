@@ -78,7 +78,12 @@ func (s *Store) ListActiveExitNodeApprovals() ([]ExitNodeApproval, error) {
 }
 
 func (s *Store) ApproveExitNode(userID, deviceID, approvedBy string) error {
-	if _, err := s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin approve exit-node tx: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`
 		INSERT INTO control_exit_node_approvals (user_id, device_id, approved_by, approved_at, revoked_at, updated_at)
 		VALUES ($1, $2, $3, now(), NULL, now())
 		ON CONFLICT (user_id, device_id) DO UPDATE
@@ -89,11 +94,19 @@ func (s *Store) ApproveExitNode(userID, deviceID, approvedBy string) error {
 	`, userID, deviceID, approvedBy); err != nil {
 		return fmt.Errorf("approve exit-node: %w", err)
 	}
-	return nil
+	if err := bumpShadowInputSeqForExitNodeTx(tx, userID, deviceID); err != nil {
+		return fmt.Errorf("invalidate shadow manifest for exit-node approval: %w", err)
+	}
+	return tx.Commit()
 }
 
 func (s *Store) RevokeExitNode(userID, deviceID string) error {
-	res, err := s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin revoke exit-node tx: %w", err)
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`
 		UPDATE control_exit_node_approvals
 		SET revoked_at = now(), updated_at = now()
 		WHERE user_id = $1 AND device_id = $2 AND revoked_at IS NULL
@@ -108,7 +121,36 @@ func (s *Store) RevokeExitNode(userID, deviceID string) error {
 	if affected == 0 {
 		return sql.ErrNoRows
 	}
-	return nil
+	if err := bumpShadowInputSeqForExitNodeTx(tx, userID, deviceID); err != nil {
+		return fmt.Errorf("invalidate shadow manifest for exit-node revocation: %w", err)
+	}
+	return tx.Commit()
+}
+
+func bumpShadowInputSeqForExitNodeTx(tx *sql.Tx, userID, deviceID string) error {
+	var exists bool
+	if err := tx.QueryRow(`SELECT to_regclass('public.um_network_instances') IS NOT NULL`).Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		return nil
+	}
+	_, err := tx.Exec(`
+		UPDATE um_network_instances
+		SET shadow_input_seq = shadow_input_seq + 1
+		WHERE retired_at IS NULL
+		  AND (
+			network_key IN (SELECT group_name FROM um_certified_devices WHERE user_id = $1 AND device_id = $2)
+			OR network_key IN (SELECT 'personal:' || user_id || '@' || group_name FROM um_certified_devices WHERE user_id = $1 AND device_id = $2)
+			OR EXISTS (
+				SELECT 1 FROM um_network_members m
+				WHERE m.issuer = um_network_instances.issuer
+				  AND m.network_instance_id = um_network_instances.network_instance_id
+				  AND m.device_id = $2
+			)
+		  )
+	`, userID, deviceID)
+	return err
 }
 
 func NewWithDB(db *sql.DB) *Store {
