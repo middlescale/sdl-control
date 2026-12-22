@@ -215,6 +215,19 @@ func (c *Controller) DeleteAuthedDevice(userID string, groupName string, deviceI
 		for _, rec := range records {
 			if id := NewNetworkIdentity(rec.GroupName, rec.UserID); !id.IsZero() {
 				keys = append(keys, id.Key())
+				if c.pgStore != nil && c.effectiveAuthorityIssuer() != "" {
+					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+					if instID, instErr := c.pgStore.ActiveNetworkInstanceID(ctx, c.effectiveAuthorityIssuer(), id.Key()); instErr == nil {
+						if binding, bErr := c.pgStore.GetMemberBindingByDevice(ctx, c.effectiveAuthorityIssuer(), instID, rec.DeviceID); bErr == nil {
+							effUntil := rec.AuthExpireAt
+							if effUntil.IsZero() {
+								effUntil = binding.AuthorizedUntil
+							}
+							_, _ = c.RecordDeviceRevocation(ctx, id.Key(), rec.DeviceID, binding.DevicePubKey, binding.VirtualIP.String(), effUntil)
+						}
+					}
+					cancel()
+				}
 			}
 		}
 		c.manifestShadow.invalidateAuthority(keys...)

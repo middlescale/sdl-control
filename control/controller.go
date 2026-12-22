@@ -55,15 +55,19 @@ type Controller struct {
 	activeDebugWatchByDevice map[string]uint64
 
 	manifestShadow *manifestShadowManager
+	authorityKeys  *authorityKeySet
+	gatewayMgmt    *gatewayMgmtManager
 }
 
 type GatewayNodeInfo struct {
-	GatewayID    string
-	Endpoint     string
-	Version      string
-	Capabilities []string
-	Channels     []*pb.GatewayChannel
-	UpdatedAt    time.Time
+	GatewayID     string
+	Endpoint      string
+	Version       string
+	Capabilities  []string
+	Channels      []*pb.GatewayChannel
+	GatewayPubKey []byte
+	AuthSeq       uint64
+	UpdatedAt     time.Time
 }
 
 type cachedGatewayGrant struct {
@@ -79,6 +83,7 @@ type gatewayGrantBuildOptions struct {
 	forceReissue       bool
 	refresh            bool
 	retainExisting     bool
+	clientCapabilities []string
 }
 
 type deviceAuthChallengeState struct {
@@ -93,15 +98,19 @@ type deviceAuthChallengeState struct {
 }
 
 type GatewayAdminView struct {
-	GatewayID     string   `json:"gateway_id"`
-	Endpoint      string   `json:"endpoint"`
-	Version       string   `json:"version,omitempty"`
-	Approved      bool     `json:"approved"`
-	Default       bool     `json:"default"`
-	Reported      bool     `json:"reported"`
-	Alive         bool     `json:"alive"`
-	Capabilities  []string `json:"capabilities,omitempty"`
-	UpdatedAtUnix int64    `json:"updated_at_unix,omitempty"`
+	GatewayID           string   `json:"gateway_id"`
+	Endpoint            string   `json:"endpoint"`
+	Version             string   `json:"version,omitempty"`
+	Approved            bool     `json:"approved"`
+	Default             bool     `json:"default"`
+	Reported            bool     `json:"reported"`
+	Alive               bool     `json:"alive"`
+	Capabilities        []string `json:"capabilities,omitempty"`
+	UpdatedAtUnix       int64    `json:"updated_at_unix,omitempty"`
+	GatewayPubKeyHex    string   `json:"gateway_pub_key_hex,omitempty"`
+	AuthSeq             uint64   `json:"auth_seq,omitempty"`
+	MgmtStreamConnected bool     `json:"mgmt_stream_connected,omitempty"`
+	AckedRevocationSeq  uint64   `json:"acked_revocation_seq,omitempty"`
 }
 
 type DeviceAdminView struct {
@@ -160,11 +169,13 @@ func durationFromEnvSeconds(name string, fallback time.Duration) time.Duration {
 }
 
 var supportedHandshakeCapabilities = map[string]struct{}{
-	"udp_endpoint_report_v1": {},
-	"punch_coord_v1":         {},
-	"gateway_ticket_v1":      {},
-	capabilityGatewayUDPV2:   {},
-	ManifestShadowCapability: {},
+	"udp_endpoint_report_v1":    {},
+	"punch_coord_v1":            {},
+	"gateway_ticket_v1":         {},
+	GatewayTicketV2Capability:   {},
+	capabilityGatewayUDPV2:      {},
+	ManifestShadowCapability:    {},
+	ManifestAuthorityCapability: {},
 }
 
 const capabilityUDPEndpointReportV1 = "udp_endpoint_report_v1"
@@ -226,10 +237,13 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		activeDebugWatches:       make(map[uint64]DebugWatchSession),
 		activeDebugWatchByDevice: make(map[string]uint64),
 		manifestShadow:           newManifestShadowManagerFromEnv(),
+		authorityKeys:            loadAuthorityKeySetFromEnv(),
+		gatewayMgmt:              newGatewayMgmtManager(),
 	}
 	if pgStore != nil && ctrl.manifestShadow.IsEnabled() {
 		ctx, cancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
 		ctrl.WarmupManifestShadowHints(ctx)
+		ctrl.RestorePersistentAddressPools(ctx)
 		cancel()
 	}
 	return ctrl, nil

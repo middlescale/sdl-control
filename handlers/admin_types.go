@@ -27,8 +27,10 @@ type adminRequest struct {
 	InstanceID   string   `json:"network_instance_id,omitempty"`
 	VirtualIP    string   `json:"virtual_ip,omitempty"`
 	DevicePubKey string   `json:"device_pub_key,omitempty"`
-	ForceRenew   bool     `json:"force_renew,omitempty"`
-	Enabled      *bool    `json:"enabled,omitempty"`
+	ForceRenew           bool     `json:"force_renew,omitempty"`
+	Enabled              *bool    `json:"enabled,omitempty"`
+	AllowLegacyTickets   *bool    `json:"allow_legacy_tickets,omitempty"`
+	MinRetainedSeq       uint64   `json:"min_retained_seq,omitempty"`
 }
 
 type adminResponse struct {
@@ -55,5 +57,6 @@ type adminResponse struct {
 	UpdatedCount   int                                 `json:"updated_count,omitempty"`
 	ManifestShadow *control.ManifestShadowAdminStatus  `json:"manifest_shadow,omitempty"`
 	Provisioned    map[string]string                   `json:"provisioned,omitempty"`
+	Authority      any                                 `json:"authority,omitempty"`
 	Error          string                              `json:"error,omitempty"`
 }

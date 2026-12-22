@@ -2,8 +2,11 @@ package control
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -44,7 +47,12 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet) (*protoco
 	negotiatedCapabilities := negotiateHandshakeCapabilities(req.GetCapabilities())
 	if !c.ManifestShadowEnabled() {
 		negotiatedCapabilities = slices.DeleteFunc(negotiatedCapabilities, func(capability string) bool {
-			return capability == ManifestShadowCapability
+			return capability == ManifestShadowCapability || capability == ManifestAuthorityCapability
+		})
+	}
+	if c.authorityKeys == nil || !c.authorityKeys.ticket.ready() {
+		negotiatedCapabilities = slices.DeleteFunc(negotiatedCapabilities, func(capability string) bool {
+			return capability == GatewayTicketV2Capability
 		})
 	}
 	registrationNonce := make([]byte, registrationNonceLen)
@@ -165,6 +173,32 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	registrationResp.VirtualNetmask = util.MaskToUint32(netmask)
 	registrationResp.DnsProfile = c.BuildClientDNSProfile(authGroup)
 
+	var persistentVIP uint32
+	var usedPersistentVIP bool
+	if len(registration.GetRegistrationSignature()) != 0 && c.pgStore != nil && c.manifestShadow != nil && c.manifestShadow.IsEnabled() {
+		allocCtx, allocCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		pvip, _, usedPG, allocErr := c.allocatePersistentVIPIfProvisioned(
+			allocCtx,
+			networkIdentity.Key(),
+			authGroup,
+			gateway,
+			netmask,
+			registration.GetDeviceId(),
+			registration.GetDevicePubKey(),
+			authRecord.AuthExpireAt,
+			registration.GetVirtualIp(),
+			registration.GetAllowIpChange(),
+		)
+		allocCancel()
+		if usedPG {
+			if allocErr != nil {
+				return nil, 0, NetworkIdentity{}, allocErr
+			}
+			persistentVIP = pvip
+			usedPersistentVIP = true
+		}
+	}
+
 	c.nc.VirtualNetwork.mutex.Lock()
 	locked := true
 	defer func() {
@@ -178,14 +212,20 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 		netInfo = NewNetworkInfo(networkIdentity.Key(), netmask, net.IP(gateway), c.reservedServiceIPs(authGroup))
 		c.nc.VirtualNetwork.data[networkIdentity.Key()] = netInfo
 	}
-	virtualIP, oldIP, err := c.nc.generateIP(
-		netInfo,
-		registration.GetVirtualIp(),
-		registration.GetDeviceId(),
-		registration.GetAllowIpChange(),
-	)
-	if err != nil {
-		return nil, 0, NetworkIdentity{}, err
+	var virtualIP, oldIP uint32
+	if usedPersistentVIP {
+		virtualIP = persistentVIP
+		oldIP = netInfo.FindClientIPByDeviceID(registration.GetDeviceId())
+	} else {
+		virtualIP, oldIP, err = c.nc.generateIP(
+			netInfo,
+			registration.GetVirtualIp(),
+			registration.GetDeviceId(),
+			registration.GetAllowIpChange(),
+		)
+		if err != nil {
+			return nil, 0, NetworkIdentity{}, err
+		}
 	}
 	if oldIP != 0 && oldIP != virtualIP {
 		netInfo.DeleteClient(oldIP)
@@ -231,6 +271,31 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 			virtualIP, registration.GetDevicePubKey(), authRecord.AuthExpireAt); hint != nil &&
 			hasCapability(negotiatedCapabilities, ManifestShadowCapability) {
 			registrationResp.ManifestShadowHint = hint
+		}
+		if c.pgStore != nil && c.manifestShadow != nil && c.manifestShadow.IsEnabled() {
+			issuer := c.effectiveAuthorityIssuer()
+			if issuer != "" {
+				authCtx, authCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+				st, err := c.pgStore.GetNetworkAuthorityState(authCtx, issuer, networkIdentity.Key())
+				authCancel()
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return nil, 0, NetworkIdentity{}, fmt.Errorf("read network authority state failed: %w", err)
+				}
+				if err == nil && st.AuthorityEnabled {
+					if hasCapability(negotiatedCapabilities, ManifestAuthorityCapability) {
+						idBytes, err := decodeInstanceUUIDBytes(st.NetworkInstanceID)
+						if err != nil {
+							return nil, 0, NetworkIdentity{}, fmt.Errorf("decode network_instance_id failed: %w", err)
+						}
+						registrationResp.ManifestAuthorityEnabled = true
+						registrationResp.ManifestIssuer = st.Issuer
+						registrationResp.NetworkInstanceId = idBytes
+						if registrationResp.ManifestShadowHint != nil {
+							registrationResp.ManifestShadowHint.AuthorityEnabled = true
+						}
+					}
+				}
+			}
 		}
 	}
 

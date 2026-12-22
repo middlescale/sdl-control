@@ -130,6 +130,15 @@ const (
 	AppProtoDebugWatchEvent             AppProtocol = 35
 	AppProtoManifestShadowPull          AppProtocol = 36
 	AppProtoManifestShadowResponse      AppProtocol = 37
+	AppProtoGatewayMgmtHello            AppProtocol = 38
+	AppProtoGatewayMgmtChallenge        AppProtocol = 39
+	AppProtoGatewayMgmtAuth             AppProtocol = 40
+	AppProtoGatewayMgmtWelcome          AppProtocol = 41
+	AppProtoGatewayMgmtHeartbeat        AppProtocol = 42
+	AppProtoGatewayMgmtHeartbeatAck     AppProtocol = 43
+	AppProtoGatewayMgmtRevocationBatch  AppProtocol = 44
+	AppProtoGatewayMgmtRevocationAck    AppProtocol = 45
+	AppProtoGatewayMgmtManifestHint     AppProtocol = 46
 	AppProtoUnknown                     AppProtocol = 255
 )
 
@@ -203,6 +212,24 @@ func AppProtocolFromUint8(val uint8) AppProtocol {
 		return AppProtoManifestShadowPull
 	case 37:
 		return AppProtoManifestShadowResponse
+	case 38:
+		return AppProtoGatewayMgmtHello
+	case 39:
+		return AppProtoGatewayMgmtChallenge
+	case 40:
+		return AppProtoGatewayMgmtAuth
+	case 41:
+		return AppProtoGatewayMgmtWelcome
+	case 42:
+		return AppProtoGatewayMgmtHeartbeat
+	case 43:
+		return AppProtoGatewayMgmtHeartbeatAck
+	case 44:
+		return AppProtoGatewayMgmtRevocationBatch
+	case 45:
+		return AppProtoGatewayMgmtRevocationAck
+	case 46:
+		return AppProtoGatewayMgmtManifestHint
 	default:
 		return AppProtoUnknown
 	}

@@ -373,6 +373,53 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 		defer cancel()
 		status := ctrl.ManifestShadowStatus(ctx)
 		return adminResponse{OK: true, ManifestShadow: &status}
+	case "manifest_authority_set":
+		if req.Enabled == nil || strings.TrimSpace(req.NetworkKey) == "" {
+			return adminResponse{OK: false, Error: "network_key and enabled boolean are required"}
+		}
+		allowLegacy := true
+		if req.AllowLegacyTickets != nil {
+			allowLegacy = *req.AllowLegacyTickets
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		st, err := ctrl.SetNetworkAuthorityMode(ctx, strings.TrimSpace(req.NetworkKey), *req.Enabled, allowLegacy)
+		if err != nil {
+			return adminResponse{OK: false, Error: err.Error()}
+		}
+		status := ctrl.ManifestShadowStatus(ctx)
+		return adminResponse{OK: true, Authority: st, ManifestShadow: &status}
+	case "manifest_rebind_vip":
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		riskTTL := time.Duration(req.TTLSeconds) * time.Second
+		op, err := ctrl.RebindFixedVIP(
+			ctx,
+			strings.TrimSpace(req.NetworkKey),
+			strings.TrimSpace(req.VirtualIP),
+			strings.TrimSpace(req.DeviceID),
+			strings.TrimSpace(req.DevicePubKey),
+			riskTTL,
+		)
+		if err != nil {
+			return adminResponse{OK: false, Error: err.Error()}
+		}
+		return adminResponse{OK: true, Authority: op}
+	case "revocation_retention_set":
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := ctrl.SetRevocationRetentionFloor(ctx, req.MinRetainedSeq); err != nil {
+			return adminResponse{OK: false, Error: err.Error()}
+		}
+		return adminResponse{OK: true}
+	case "gateway_revocation_status":
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		st, err := ctrl.GetRevocationStatus(ctx)
+		if err != nil {
+			return adminResponse{OK: false, Error: err.Error()}
+		}
+		return adminResponse{OK: true, Authority: st}
 	default:
 		return adminResponse{OK: false, Error: "unsupported action"}
 	}

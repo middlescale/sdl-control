@@ -518,12 +518,17 @@ func (c *Controller) WarmupManifestShadowHints(ctx context.Context) {
 			})
 			continue
 		}
+		authorityEnabled := false
+		if st, stErr := c.pgStore.GetNetworkAuthorityState(ctx, issuer, inst.NetworkKey); stErr == nil {
+			authorityEnabled = st.AuthorityEnabled
+		}
 		c.manifestShadow.setCachedHintWithWindow(inst.NetworkKey, &pb.ManifestShadowHint{
 			Issuer:            issuer,
 			NetworkKey:        inst.NetworkKey,
 			NetworkInstanceId: idBytes,
 			Revision:          rev,
 			IssuanceSeq:       seq,
+			AuthorityEnabled:  authorityEnabled,
 		}, validated.Manifest.IssuedAtUnixMs, validated.Manifest.ExpiresAtUnixMs)
 		c.manifestShadow.setDiag(inst.NetworkKey, manifestShadowRuntimeDiag{
 			authorityMemberCount: len(validated.Config.Members),
@@ -667,6 +672,7 @@ func (c *Controller) RetireShadowNetworkInstance(ctx context.Context, networkKey
 		return "", err
 	}
 	c.manifestShadow.setCachedHint(networkKey, nil)
+	_, _ = c.RecordNetworkRetirementRevocation(ctx, id)
 	return id, nil
 }
 
@@ -1078,13 +1084,22 @@ func (c *Controller) reconcileAndPublishShadowLocked(ctx context.Context, networ
 		return c.buildInstanceStatus(ctx, issuer, instanceID, networkKey), err
 	}
 
-	c.manifestShadow.setCachedHintWithWindow(networkKey, &pb.ManifestShadowHint{
+	authorityEnabled := false
+	if st, stErr := c.pgStore.GetNetworkAuthorityState(ctx, issuer, networkKey); stErr == nil {
+		authorityEnabled = st.AuthorityEnabled
+	}
+	hint := &pb.ManifestShadowHint{
 		Issuer:            issuer,
 		NetworkKey:        networkKey,
 		NetworkInstanceId: outcome.InstanceIDBytes,
 		Revision:          outcome.Revision,
 		IssuanceSeq:       outcome.IssuanceSeq,
-	}, now.UnixMilli(), expires.UnixMilli())
+		AuthorityEnabled:  authorityEnabled,
+	}
+	c.manifestShadow.setCachedHintWithWindow(networkKey, hint, now.UnixMilli(), expires.UnixMilli())
+	if !outcome.Reused {
+		c.PushManifestHintToConnectedGateways(hint)
+	}
 	c.manifestShadow.setDiag(networkKey, manifestShadowRuntimeDiag{
 		pendingBindings:      0,
 		authorityMemberCount: len(authority),

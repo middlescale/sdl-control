@@ -84,6 +84,8 @@ func (m *trafficMeter) record(outcome string, frame []byte) {
 		app := protocol.AppProtocolFromUint8(code)
 		if app == protocol.AppProtoGatewayReportRequest || app == protocol.AppProtoGatewayReportAck {
 			c.Protocol = "gateway_report"
+		} else if app >= protocol.AppProtoGatewayMgmtHello && app <= protocol.AppProtoGatewayMgmtManifestHint {
+			c.Protocol = "gateway_mgmt"
 		}
 		// SDL also reserves service code 14 for PunchCancel.
 		if app != protocol.AppProtoUnknown || code == 14 {

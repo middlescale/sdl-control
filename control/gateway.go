@@ -1,10 +1,13 @@
 package control
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -15,6 +18,7 @@ import (
 	log "github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
 	"sdl-control/config"
+	"sdl-control/control/store"
 	"sdl-control/protocol"
 	"sdl-control/protocol/pb"
 	"sdl-control/util"
@@ -207,18 +211,20 @@ func (c *Controller) ApproveGatewayNodeByID(gatewayID string) error {
 
 func (c *Controller) DelistGatewayNodeByID(gatewayID string) error {
 	c.gatewayMu.Lock()
-	defer c.gatewayMu.Unlock()
 	gatewayID = strings.TrimSpace(gatewayID)
 	if gatewayID == "" {
+		c.gatewayMu.Unlock()
 		return fmt.Errorf("gateway_id is required")
 	}
 	if gatewayID == strings.TrimSpace(c.cfg.DefaultGatewayID) {
+		c.gatewayMu.Unlock()
 		return fmt.Errorf("default gateway %s cannot be delisted", gatewayID)
 	}
 	_, allowed := c.gatewayAllow[gatewayID]
 	node, active := c.gatewayNodes[gatewayID]
 	_, seen := c.gatewaySeen[gatewayID]
 	if !allowed && !active && !seen {
+		c.gatewayMu.Unlock()
 		return fmt.Errorf("gateway %s not found", gatewayID)
 	}
 	if active {
@@ -230,6 +236,23 @@ func (c *Controller) DelistGatewayNodeByID(gatewayID string) error {
 	c.persistGatewayApprovalLocked()
 	if allowed {
 		c.invalidateGatewayShadowAuthorityLocked()
+	}
+	pgStore := c.pgStore
+	issuer := c.effectiveAuthorityIssuer()
+	c.gatewayMu.Unlock()
+	if pgStore != nil && issuer != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		now := time.Now().UTC()
+		if rec, err := pgStore.GetGatewayAuthorization(ctx, issuer, gatewayID); err == nil {
+			rec.Approved = false
+			rec.RevokedAt = &now
+			_, _ = pgStore.UpsertGatewayAuthorization(ctx, rec)
+		}
+		_, _ = c.RecordGatewayRevocation(ctx, gatewayID)
+		cancel()
+	}
+	if c.gatewayMgmt != nil {
+		c.gatewayMgmt.unregisterSession(gatewayID, nil)
 	}
 	return nil
 }
@@ -280,7 +303,27 @@ func (c *Controller) ListGateways() []GatewayAdminView {
 		}
 	}
 	result := make([]GatewayAdminView, 0, len(byID))
+	var cursors map[string]store.GatewayRevocationCursorRecord
+	if c.pgStore != nil && c.effectiveAuthorityIssuer() != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		cursors, _ = c.pgStore.ListGatewayRevocationCursors(ctx, c.effectiveAuthorityIssuer())
+		cancel()
+	}
 	for _, item := range byID {
+		if node, ok := c.gatewayNodes[item.GatewayID]; ok {
+			if len(node.GatewayPubKey) > 0 {
+				item.GatewayPubKeyHex = hex.EncodeToString(node.GatewayPubKey)
+			}
+			item.AuthSeq = node.AuthSeq
+		} else if seen, ok := c.gatewaySeen[item.GatewayID]; ok && len(seen.GatewayPubKey) > 0 {
+			item.GatewayPubKeyHex = hex.EncodeToString(seen.GatewayPubKey)
+		}
+		if c.gatewayMgmt != nil {
+			item.MgmtStreamConnected = c.gatewayMgmt.isConnected(item.GatewayID)
+		}
+		if cur, ok := cursors[item.GatewayID]; ok {
+			item.AckedRevocationSeq = cur.AckedRevocationSeq
+		}
 		result = append(result, item)
 	}
 	return result
@@ -321,9 +364,22 @@ func (c *Controller) RegisterGatewayNodeWithTransportVersion(
 	capabilities []string,
 	channels []*pb.GatewayChannel,
 ) {
+	c.RegisterGatewayNodeWithIdentity(gatewayID, "", version, capabilities, channels, nil, 0)
+}
+
+func (c *Controller) RegisterGatewayNodeWithIdentity(
+	gatewayID, explicitEndpoint, version string,
+	capabilities []string,
+	channels []*pb.GatewayChannel,
+	gatewayPubKey []byte,
+	authSeq uint64,
+) {
 	c.gatewayMu.Lock()
 	normalizedChannels := cloneGatewayChannels(channels)
 	endpoint := primaryGatewayEndpoint(normalizedChannels)
+	if endpoint == "" {
+		endpoint = strings.TrimSpace(explicitEndpoint)
+	}
 	if endpoint == "" || len(normalizedChannels) == 0 {
 		c.gatewayMu.Unlock()
 		log.Warnf("skip gateway registration with no valid channels: gateway_id=%s", strings.TrimSpace(gatewayID))
@@ -331,14 +387,24 @@ func (c *Controller) RegisterGatewayNodeWithTransportVersion(
 	}
 	prevEndpoint, existed := c.gatewayAllow[gatewayID]
 	allowChanged := !existed || prevEndpoint != endpoint
+	prevNode := c.gatewayNodes[gatewayID]
+	pubCopy := append([]byte(nil), gatewayPubKey...)
+	if len(pubCopy) == 0 && len(prevNode.GatewayPubKey) > 0 {
+		pubCopy = append([]byte(nil), prevNode.GatewayPubKey...)
+	}
+	if authSeq == 0 {
+		authSeq = prevNode.AuthSeq
+	}
 	c.gatewayAllow[gatewayID] = endpoint
 	c.gatewayNodes[gatewayID] = GatewayNodeInfo{
-		GatewayID:    gatewayID,
-		Endpoint:     endpoint,
-		Version:      strings.TrimSpace(version),
-		Capabilities: append([]string{}, capabilities...),
-		Channels:     normalizedChannels,
-		UpdatedAt:    time.Now(),
+		GatewayID:     gatewayID,
+		Endpoint:      endpoint,
+		Version:       strings.TrimSpace(version),
+		Capabilities:  append([]string{}, capabilities...),
+		Channels:      normalizedChannels,
+		GatewayPubKey: pubCopy,
+		AuthSeq:       authSeq,
+		UpdatedAt:     time.Now(),
 	}
 	delete(c.gatewaySeen, gatewayID)
 	c.persistGatewayApprovalLocked()
@@ -373,7 +439,8 @@ func (c *Controller) buildGatewayAccessGrantsWithPolicyRev(networkKey string, vi
 
 func (c *Controller) buildGatewayAccessGrantsForExistingClient(networkKey string, virtualIP uint32, deviceID string, clientCapabilities []string) ([]*pb.GatewayAccessGrant, uint64) {
 	grants, policyRev, _ := c.buildGatewayAccessGrantsLocked(networkKey, virtualIP, deviceID, gatewayGrantBuildOptions{
-		retainExisting: true,
+		retainExisting:     true,
+		clientCapabilities: clientCapabilities,
 	})
 	return filterCompatibleGatewayGrants(grants, clientCapabilities), policyRev
 }
@@ -387,10 +454,11 @@ func (c *Controller) buildGatewayAccessGrantsForRefresh(
 	clientCapabilities []string,
 ) ([]*pb.GatewayAccessGrant, uint64, bool) {
 	grants, policyRev, changed := c.buildGatewayAccessGrantsLocked(networkKey, virtualIP, deviceID, gatewayGrantBuildOptions{
-		lastSessionID:  lastSessionID,
-		forceReissue:   forceReissue,
-		refresh:        true,
-		retainExisting: true,
+		lastSessionID:      lastSessionID,
+		forceReissue:       forceReissue,
+		refresh:            true,
+		retainExisting:     true,
+		clientCapabilities: clientCapabilities,
 	})
 	return filterCompatibleGatewayGrants(grants, clientCapabilities), policyRev, changed
 }
@@ -409,18 +477,115 @@ func filterCompatibleGatewayGrants(grants []*pb.GatewayAccessGrant, clientCapabi
 	return kept
 }
 
+type gatewayGrantAuthorityContext struct {
+	issuer                 string
+	instanceIDBytes        []byte
+	authorityEnabled       bool
+	legacyTicketsAllowed   bool
+	lookupErr              error
+	hasBinding             bool
+	devicePubKey           []byte
+	bindingRevision        uint64
+	bindingAuthorizedUntil time.Time
+	rebindRequiredRevSeq   uint64
+	gatewayAckedSeq        map[string]uint64
+}
+
+func (c *Controller) loadGatewayGrantAuthorityContext(networkKey, deviceID string, now time.Time) gatewayGrantAuthorityContext {
+	out := gatewayGrantAuthorityContext{
+		legacyTicketsAllowed: true,
+	}
+	if c == nil || c.pgStore == nil || c.manifestShadow == nil {
+		return out
+	}
+	issuer := c.effectiveAuthorityIssuer()
+	if issuer == "" {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	st, err := c.pgStore.GetNetworkAuthorityState(ctx, issuer, networkKey)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return out
+		}
+		log.Warnf("loadGatewayGrantAuthorityContext failed network=%s device=%s: %v (fail-closed, refusing legacy ticket fallback)", networkKey, deviceID, err)
+		return gatewayGrantAuthorityContext{
+			legacyTicketsAllowed: false,
+			lookupErr:            err,
+		}
+	}
+	idBytes, err := decodeInstanceUUIDBytes(st.NetworkInstanceID)
+	if err != nil {
+		log.Warnf("loadGatewayGrantAuthorityContext invalid instance id network=%s id=%q: %v (fail-closed, refusing legacy ticket fallback)", networkKey, st.NetworkInstanceID, err)
+		return gatewayGrantAuthorityContext{
+			legacyTicketsAllowed: false,
+			lookupErr:            err,
+		}
+	}
+	out.issuer = issuer
+	out.instanceIDBytes = idBytes
+	out.authorityEnabled = st.AuthorityEnabled
+	out.legacyTicketsAllowed = st.LegacyTicketsAllowed
+
+	binding, err := c.pgStore.GetMemberBindingByDevice(ctx, issuer, st.NetworkInstanceID, deviceID)
+	if err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			log.Warnf("loadGatewayGrantAuthorityContext binding lookup failed network=%s device=%s: %v (fail-closed)", networkKey, deviceID, err)
+			return gatewayGrantAuthorityContext{
+				legacyTicketsAllowed: false,
+				lookupErr:            err,
+			}
+		}
+	} else {
+		out.hasBinding = true
+		out.devicePubKey = binding.DevicePubKey
+		out.bindingRevision = binding.BindingRevision
+		out.bindingAuthorizedUntil = binding.AuthorizedUntil
+	}
+	rebind, err := c.pgStore.GetActiveVIPRebindForDevice(ctx, issuer, st.NetworkInstanceID, deviceID, now)
+	if err != nil {
+		log.Warnf("loadGatewayGrantAuthorityContext rebind lookup failed network=%s device=%s: %v (fail-closed)", networkKey, deviceID, err)
+		return gatewayGrantAuthorityContext{
+			legacyTicketsAllowed: false,
+			lookupErr:            err,
+		}
+	}
+	if rebind != nil {
+		out.rebindRequiredRevSeq = rebind.RevocationSeq
+		cursors, cErr := c.pgStore.ListGatewayRevocationCursors(ctx, issuer)
+		if cErr != nil {
+			log.Warnf("loadGatewayGrantAuthorityContext revocation cursor lookup failed network=%s device=%s: %v (fail-closed)", networkKey, deviceID, cErr)
+			return gatewayGrantAuthorityContext{
+				legacyTicketsAllowed: false,
+				lookupErr:            cErr,
+			}
+		}
+		out.gatewayAckedSeq = make(map[string]uint64, len(cursors))
+		for gwID, cur := range cursors {
+			out.gatewayAckedSeq[gwID] = cur.AckedRevocationSeq
+		}
+	}
+	return out
+}
+
 func (c *Controller) buildGatewayAccessGrantsLocked(
 	networkKey string,
 	virtualIP uint32,
 	deviceID string,
 	opts gatewayGrantBuildOptions,
 ) ([]*pb.GatewayAccessGrant, uint64, bool) {
+	now := time.Now()
+	authCtx := c.loadGatewayGrantAuthorityContext(networkKey, deviceID, now)
+
 	c.gatewayMu.Lock()
 	defer c.gatewayMu.Unlock()
-	now := time.Now()
 	nodes := c.approvedAliveGatewayNodesLocked(now)
 	policyRev, _ := c.syncGatewayGrantPolicyLocked(nodes)
 	c.pruneGatewayGrantCacheLocked(now)
+	if authCtx.lookupErr != nil {
+		return nil, policyRev, false
+	}
 	if len(nodes) == 0 && !opts.retainExisting {
 		return nil, policyRev, false
 	}
@@ -428,12 +593,25 @@ func (c *Controller) buildGatewayAccessGrantsLocked(
 		opts.lastSessionIDValid = c.gatewayGrantSessionKnownLocked(networkKey, virtualIP, deviceID, opts.lastSessionID)
 	}
 	hardExpire := now.Add(gatewayGrantHardTTL)
+	if authCtx.hasBinding && !authCtx.bindingAuthorizedUntil.IsZero() && authCtx.bindingAuthorizedUntil.Before(hardExpire) {
+		hardExpire = authCtx.bindingAuthorizedUntil
+	}
+	if !hardExpire.After(now) {
+		return nil, policyRev, false
+	}
 	softRefreshAfter := hardExpire.Add(-gatewayGrantSoftRefreshLead)
 	leaseSecs := uint32(gatewayGrantLease / time.Second)
 	graceSecs := uint32(gatewayGrantGrace / time.Second)
 	grants := make([]*pb.GatewayAccessGrant, 0, len(nodes))
 	changed := false
 	for index, node := range nodes {
+		// Fixed VIP rebind gate: during the risk window, omit Gateways that
+		// have not confirmed revocation_seq >= rebind.RevocationSeq.
+		if authCtx.rebindRequiredRevSeq > 0 {
+			if authCtx.gatewayAckedSeq[node.GatewayID] < authCtx.rebindRequiredRevSeq {
+				continue
+			}
+		}
 		grant, grantChanged := c.gatewayAccessGrantForNodeLocked(
 			networkKey,
 			virtualIP,
@@ -446,6 +624,7 @@ func (c *Controller) buildGatewayAccessGrantsLocked(
 			graceSecs,
 			policyRev,
 			opts,
+			authCtx,
 			now,
 		)
 		if grant != nil {
@@ -453,7 +632,7 @@ func (c *Controller) buildGatewayAccessGrantsLocked(
 			changed = changed || grantChanged
 		}
 	}
-	if opts.retainExisting {
+	if opts.retainExisting && authCtx.rebindRequiredRevSeq == 0 && authCtx.legacyTicketsAllowed {
 		grants = append(grants, c.retainedGatewayAccessGrantsLocked(
 			networkKey,
 			virtualIP,
@@ -479,10 +658,19 @@ func (c *Controller) gatewayAccessGrantForNodeLocked(
 	graceSecs uint32,
 	policyRev uint64,
 	opts gatewayGrantBuildOptions,
+	authCtx gatewayGrantAuthorityContext,
 	now time.Time,
 ) (*pb.GatewayAccessGrant, bool) {
-	cacheKey := gatewayGrantCacheKey(networkKey, virtualIP, deviceID, node.GatewayID)
-	nodeFingerprint := gatewayGrantNodeFingerprint(node)
+	useV2 := c.shouldIssueGatewayTicketV2(node, opts.clientCapabilities, authCtx)
+	if !useV2 && !authCtx.legacyTicketsAllowed {
+		return nil, false
+	}
+	ticketMode := "v1"
+	if useV2 {
+		ticketMode = fmt.Sprintf("v2:%d", authCtx.bindingRevision)
+	}
+	cacheKey := gatewayGrantCacheKey(networkKey, virtualIP, deviceID, node.GatewayID) + "|" + ticketMode
+	nodeFingerprint := gatewayGrantNodeFingerprint(node) + "|" + ticketMode
 	cached, ok := c.gatewayGrantCache[cacheKey]
 	if opts.refresh {
 		if !opts.forceReissue && ok &&
@@ -521,6 +709,8 @@ func (c *Controller) gatewayAccessGrantForNodeLocked(
 		leaseSecs,
 		graceSecs,
 		policyRev,
+		useV2,
+		authCtx,
 	)
 	if grant == nil {
 		delete(c.gatewayGrantCache, cacheKey)
@@ -533,6 +723,26 @@ func (c *Controller) gatewayAccessGrantForNodeLocked(
 		grant:           cloneGatewayAccessGrant(grant),
 	}
 	return grant, true
+}
+
+func (c *Controller) shouldIssueGatewayTicketV2(
+	node GatewayNodeInfo,
+	clientCaps []string,
+	authCtx gatewayGrantAuthorityContext,
+) bool {
+	if c.authorityKeys == nil || !c.authorityKeys.ticket.ready() {
+		return false
+	}
+	if !authCtx.hasBinding || len(authCtx.instanceIDBytes) != 16 || len(authCtx.devicePubKey) != 32 || authCtx.bindingRevision == 0 {
+		return false
+	}
+	if !hasCapability(node.Capabilities, GatewayInstanceIsolationCapability) {
+		return false
+	}
+	if !hasCapability(clientCaps, GatewayTicketV2Capability) {
+		return false
+	}
+	return authCtx.authorityEnabled || !authCtx.legacyTicketsAllowed
 }
 
 func (c *Controller) gatewayGrantSessionKnownLocked(networkKey string, virtualIP uint32, deviceID string, sessionID uint64) bool {
@@ -549,11 +759,12 @@ func (c *Controller) pruneGatewayGrantCacheLocked(now time.Time) {
 	expireThreshold := now.Add(30 * time.Second).UnixMilli()
 	for key, cached := range c.gatewayGrantCache {
 		node, ok := c.gatewayNodes[cached.gatewayID]
+		baseFP := gatewayGrantNodeFingerprint(node)
 		if !ok ||
 			!c.gatewayNodeApprovedLocked(node) ||
 			cached.grant == nil ||
 			cached.expireUnixMs <= expireThreshold ||
-			cached.nodeFingerprint != gatewayGrantNodeFingerprint(node) {
+			!strings.HasPrefix(cached.nodeFingerprint, baseFP+"|") {
 			delete(c.gatewayGrantCache, key)
 		}
 	}
@@ -586,7 +797,7 @@ func (c *Controller) retainedGatewayAccessGrantsLocked(
 			!c.gatewayNodeApprovedLocked(node) ||
 			cached.grant == nil ||
 			cached.expireUnixMs <= expireThreshold ||
-			cached.nodeFingerprint != gatewayGrantNodeFingerprint(node) {
+			!strings.HasPrefix(cached.nodeFingerprint, gatewayGrantNodeFingerprint(node)+"|") {
 			continue
 		}
 		grant := cloneGatewayAccessGrant(cached.grant)
@@ -615,6 +826,8 @@ func (c *Controller) buildGatewayAccessGrantForNode(
 	leaseSecs uint32,
 	graceSecs uint32,
 	policyRev uint64,
+	useV2 bool,
+	authCtx gatewayGrantAuthorityContext,
 ) *pb.GatewayAccessGrant {
 	authGroup := networkKey
 	if strings.HasPrefix(networkKey, personalNetworkPrefix) {
@@ -627,20 +840,51 @@ func (c *Controller) buildGatewayAccessGrantForNode(
 		log.Warnf("skip gateway grant: no configured IPv4 gateway for group %q: %v", authGroup, err)
 		return nil
 	}
-	ticket, err := newGatewayTicket(
-		c.cfg.GatewayTicketSecret,
-		networkKey,
-		deviceID,
-		virtualIP,
-		util.IpToUint32(gateway),
-		sessionID,
-		policyRev,
-		[]string{node.GatewayID},
-		"",
-		expireUnixMs,
-		leaseSecs,
-		graceSecs,
-	)
+	var ticket []byte
+	if useV2 {
+		buf := make([]byte, 12)
+		if _, err := rand.Read(buf); err != nil {
+			log.Warnf("generate ticket id failed for %s: %v", node.GatewayID, err)
+			return nil
+		}
+		nowMs := time.Now().UnixMilli()
+		claims := &pb.GatewayTicketClaims{
+			TicketId:          fmt.Sprintf("%x", buf),
+			NetworkKey:        networkKey,
+			DeviceId:          deviceID,
+			VirtualIp:         virtualIP,
+			VirtualGateway:    util.IpToUint32(gateway),
+			SessionId:         sessionID,
+			PolicyRevision:    policyRev,
+			GatewayIds:        []string{node.GatewayID},
+			IssuedAtUnixMs:    nowMs,
+			NotBeforeUnixMs:   nowMs - 5_000,
+			ExpireUnixMs:      expireUnixMs,
+			LeaseCapSecs:      leaseSecs,
+			GraceCapSecs:      graceSecs,
+			Issuer:            authCtx.issuer,
+			NetworkInstanceId: append([]byte(nil), authCtx.instanceIDBytes...),
+			DevicePubKey:      append([]byte(nil), authCtx.devicePubKey...),
+			BindingRevision:   authCtx.bindingRevision,
+			Permissions:       []string{"relay"},
+		}
+		ticket, err = SignGatewayTicketV2(c.authorityKeys.ticket.keyID, c.authorityKeys.ticket.privateKey, claims)
+	} else {
+		ticket, err = newGatewayTicket(
+			c.cfg.GatewayTicketSecret,
+			networkKey,
+			deviceID,
+			virtualIP,
+			util.IpToUint32(gateway),
+			sessionID,
+			policyRev,
+			[]string{node.GatewayID},
+			"",
+			expireUnixMs,
+			leaseSecs,
+			graceSecs,
+		)
+	}
 	if err != nil {
 		log.Warnf("build gateway ticket failed for %s: %v", node.GatewayID, err)
 		return nil

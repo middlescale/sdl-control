@@ -376,6 +376,10 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 		}
 		return true
 	}
+	gwMgmtState := &control.GatewayMgmtConnState{
+		StreamKey: fmt.Sprintf("%s-%d", remoteAddr.String(), time.Now().UnixNano()),
+	}
+	defer ctrl.CloseGatewayMgmtStream(gwMgmtState)
 	defer quicStreams.unregisterSession(sessionWriter)
 	defer ctrl.LeaveByRemoteAddr(remoteAddr)
 	defer sessionWriter.close()
@@ -548,6 +552,75 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 					} else if len(gatewayPushPackets) > 0 {
 						deferredPushPackets = append(deferredPushPackets, gatewayPushPackets...)
 					}
+				case protocol.AppProtoGatewayMgmtHello:
+					respPacket, err = ctrl.HandleGatewayMgmtHelloPacket(packet, gwMgmtState)
+					if err != nil {
+						log.Errorf("HandleGatewayMgmtHelloPacket error: %v", err)
+						continue
+					}
+				case protocol.AppProtoGatewayMgmtAuth:
+					var followups []*protocol.Packet
+					respPacket, followups, err = ctrl.HandleGatewayMgmtAuthPacket(packet, gwMgmtState, func(p *protocol.Packet) error {
+						return sessionWriter.writeFramed(p.Marshal())
+					})
+					if err != nil {
+						log.Errorf("HandleGatewayMgmtAuthPacket error: %v", err)
+						continue
+					}
+					if respPacket != nil {
+						if err := sessionWriter.writeFramed(respPacket.Marshal()); err != nil {
+							loopErr = err
+							return
+						}
+						respPacket = nil
+					}
+					for _, f := range followups {
+						if err := sessionWriter.writeFramed(f.Marshal()); err != nil {
+							loopErr = err
+							return
+						}
+					}
+					if gatewayPushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForGatewayChangeIfNeeded(); pushErr == nil && len(gatewayPushPackets) > 0 {
+						for _, push := range gatewayPushPackets {
+							if push != nil && push.DstIP != nil {
+								_ = quicStreams.writeToRoute(push.RouteNetworkKey, ipToUint32(push.DstIP), push.Marshal())
+							}
+						}
+					}
+					continue
+				case protocol.AppProtoGatewayMgmtHeartbeat:
+					var followups []*protocol.Packet
+					respPacket, followups, err = ctrl.HandleGatewayMgmtHeartbeatPacket(packet, gwMgmtState)
+					if err != nil {
+						log.Errorf("HandleGatewayMgmtHeartbeatPacket error: %v", err)
+						continue
+					}
+					if respPacket != nil {
+						if err := sessionWriter.writeFramed(respPacket.Marshal()); err != nil {
+							loopErr = err
+							return
+						}
+						respPacket = nil
+					}
+					for _, f := range followups {
+						if err := sessionWriter.writeFramed(f.Marshal()); err != nil {
+							loopErr = err
+							return
+						}
+					}
+					if gatewayPushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForGatewayChangeIfNeeded(); pushErr == nil && len(gatewayPushPackets) > 0 {
+						for _, push := range gatewayPushPackets {
+							if push != nil && push.DstIP != nil {
+								_ = quicStreams.writeToRoute(push.RouteNetworkKey, ipToUint32(push.DstIP), push.Marshal())
+							}
+						}
+					}
+					continue
+				case protocol.AppProtoGatewayMgmtRevocationAck:
+					if err = ctrl.HandleGatewayMgmtRevocationAckPacket(packet, gwMgmtState); err != nil {
+						log.Errorf("HandleGatewayMgmtRevocationAckPacket error: %v", err)
+					}
+					continue
 				case protocol.AppProtoRefreshGatewayGrantRequest:
 					if !requireRegisteredSession(packet, "RefreshGatewayGrant") {
 						continue

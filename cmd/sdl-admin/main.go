@@ -45,14 +45,17 @@ type adminRequest struct {
 	InstanceID   string   `json:"network_instance_id,omitempty"`
 	VirtualIP    string   `json:"virtual_ip,omitempty"`
 	DevicePubKey string   `json:"device_pub_key,omitempty"`
-	ForceRenew   bool     `json:"force_renew,omitempty"`
-	Enabled      *bool    `json:"enabled,omitempty"`
+	ForceRenew         bool     `json:"force_renew,omitempty"`
+	Enabled            *bool    `json:"enabled,omitempty"`
+	AllowLegacyTickets *bool    `json:"allow_legacy_tickets,omitempty"`
+	MinRetainedSeq     uint64   `json:"min_retained_seq,omitempty"`
 }
 
 type adminResponse struct {
 	ControlTraffic json.RawMessage   `json:"control_traffic,omitempty"`
 	ManifestShadow json.RawMessage   `json:"manifest_shadow,omitempty"`
 	Provisioned    map[string]string `json:"provisioned,omitempty"`
+	Authority      json.RawMessage   `json:"authority,omitempty"`
 	OK             bool              `json:"ok"`
 	Version        string          `json:"version,omitempty"`
 	UserID         string          `json:"user_id,omitempty"`
@@ -75,15 +78,19 @@ type adminResponse struct {
 }
 
 type gatewayInfo struct {
-	GatewayID     string   `json:"gateway_id"`
-	Endpoint      string   `json:"endpoint"`
-	Version       string   `json:"version,omitempty"`
-	Approved      bool     `json:"approved"`
-	Default       bool     `json:"default"`
-	Reported      bool     `json:"reported"`
-	Alive         bool     `json:"alive"`
-	Capabilities  []string `json:"capabilities,omitempty"`
-	UpdatedAtUnix int64    `json:"updated_at_unix,omitempty"`
+	GatewayID           string   `json:"gateway_id"`
+	Endpoint            string   `json:"endpoint"`
+	Version             string   `json:"version,omitempty"`
+	Approved            bool     `json:"approved"`
+	Default             bool     `json:"default"`
+	Reported            bool     `json:"reported"`
+	Alive               bool     `json:"alive"`
+	Capabilities        []string `json:"capabilities,omitempty"`
+	UpdatedAtUnix       int64    `json:"updated_at_unix,omitempty"`
+	GatewayPubKeyHex    string   `json:"gateway_pub_key_hex,omitempty"`
+	AuthSeq             uint64   `json:"auth_seq,omitempty"`
+	MgmtStreamConnected bool     `json:"mgmt_stream_connected,omitempty"`
+	AckedRevocationSeq  uint64   `json:"acked_revocation_seq,omitempty"`
 }
 
 type userInfo struct {
@@ -199,7 +206,8 @@ func writeResponse(stdout, stderr io.Writer, action string, resp adminResponse) 
 	case "control_traffic":
 		return writeJSON(stdout, resp.ControlTraffic)
 	case "manifest_shadow_status", "manifest_shadow_provision", "manifest_shadow_retire",
-		"manifest_shadow_publish", "manifest_shadow_record_binding", "manifest_shadow_set_enabled":
+		"manifest_shadow_publish", "manifest_shadow_record_binding", "manifest_shadow_set_enabled",
+		"manifest_authority_set", "manifest_rebind_vip", "gateway_revocation_status", "revocation_retention_set":
 		return writeJSON(stdout, resp)
 	case "version":
 		fmt.Fprintln(stdout, valueOrDash(resp.Version))
@@ -797,6 +805,9 @@ func parseManifestShadow(args []string) adminRequest {
 	virtualIP := fs.String("vip", "", "virtual IPv4 address")
 	pubKeyHex := fs.String("pub-key", "", "raw 32-byte Ed25519 public key hex")
 	forceRenew := fs.Bool("force-renew", false, "force pure renewal")
+	allowLegacy := fs.Bool("allow-legacy-tickets", false, "allow legacy HMAC tickets while authority is enabled")
+	ttlSeconds := fs.Int64("ttl-seconds", 0, "optional risk window TTL seconds for VIP rebind")
+	minRetained := fs.Uint64("min-seq", 1, "minimum retained revocation sequence")
 	_ = fs.Parse(args[1:])
 	switch sub {
 	case "status":
@@ -824,6 +835,29 @@ func parseManifestShadow(args []string) adminRequest {
 	case "disable":
 		v := false
 		return adminRequest{Action: "manifest_shadow_set_enabled", Enabled: &v}
+	case "enable-authority":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		v := true
+		al := *allowLegacy
+		return adminRequest{Action: "manifest_authority_set", NetworkKey: strings.TrimSpace(*networkKey), Enabled: &v, AllowLegacyTickets: &al}
+	case "disable-authority":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		v := false
+		al := true
+		return adminRequest{Action: "manifest_authority_set", NetworkKey: strings.TrimSpace(*networkKey), Enabled: &v, AllowLegacyTickets: &al}
+	case "rebind-vip":
+		if strings.TrimSpace(*networkKey) == "" || strings.TrimSpace(*virtualIP) == "" || strings.TrimSpace(*deviceID) == "" || strings.TrimSpace(*pubKeyHex) == "" {
+			fatalUsage()
+		}
+		return adminRequest{Action: "manifest_rebind_vip", NetworkKey: strings.TrimSpace(*networkKey), VirtualIP: strings.TrimSpace(*virtualIP), DeviceID: strings.TrimSpace(*deviceID), DevicePubKey: strings.TrimSpace(*pubKeyHex), TTLSeconds: *ttlSeconds}
+	case "revocation-status":
+		return adminRequest{Action: "gateway_revocation_status"}
+	case "set-revocation-floor":
+		return adminRequest{Action: "revocation_retention_set", MinRetainedSeq: *minRetained}
 	default:
 		fatalUsage()
 		return adminRequest{}
