@@ -361,7 +361,7 @@ func (c *Controller) HandleGatewayMgmtAuthPacket(
 		RevocationBaselineSeq: minRetained,
 		LatestRevocationSeq:   latestSeq,
 		HeartbeatIntervalSecs: c.gatewayMgmt.hbSecs,
-		Capabilities:          []string{GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability},
+		Capabilities:          []string{GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability, GatewayOfflineAuthCapability},
 	}
 
 	var followups []*protocol.Packet

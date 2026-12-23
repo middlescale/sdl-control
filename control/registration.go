@@ -47,7 +47,10 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet) (*protoco
 	negotiatedCapabilities := negotiateHandshakeCapabilities(req.GetCapabilities())
 	if !c.ManifestShadowEnabled() {
 		negotiatedCapabilities = slices.DeleteFunc(negotiatedCapabilities, func(capability string) bool {
-			return capability == ManifestShadowCapability || capability == ManifestAuthorityCapability
+			return capability == ManifestShadowCapability ||
+				capability == ManifestAuthorityCapability ||
+				capability == OfflineColdStartCapability ||
+				capability == PeerHandshakeNoiseXXCapability
 		})
 	}
 	if c.authorityKeys == nil || !c.authorityKeys.ticket.ready() {

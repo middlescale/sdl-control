@@ -15,10 +15,15 @@ import (
 
 const (
 	// Phase 1B capabilities.
-	ManifestAuthorityCapability       = "manifest_authority_v1"
-	GatewayTicketV2Capability         = "gateway_ticket_v2"
-	GatewayMgmtStreamCapability       = "gateway_mgmt_stream_v1"
+	ManifestAuthorityCapability        = "manifest_authority_v1"
+	GatewayTicketV2Capability          = "gateway_ticket_v2"
+	GatewayMgmtStreamCapability        = "gateway_mgmt_stream_v1"
 	GatewayInstanceIsolationCapability = "gateway_instance_isolation_v1"
+
+	// Phase 2 capabilities.
+	OfflineColdStartCapability     = "offline_cold_start_v1"
+	PeerHandshakeNoiseXXCapability = "peer_handshake_noise_xx_v1"
+	GatewayOfflineAuthCapability   = "gateway_offline_auth_v1"
 
 	// Strictly separated Ed25519 signature algorithms and domain prefixes.
 	GatewayTicketV2Algorithm    = "ed25519-gateway-ticket-v1"

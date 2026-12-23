@@ -169,13 +169,15 @@ func durationFromEnvSeconds(name string, fallback time.Duration) time.Duration {
 }
 
 var supportedHandshakeCapabilities = map[string]struct{}{
-	"udp_endpoint_report_v1":    {},
-	"punch_coord_v1":            {},
-	"gateway_ticket_v1":         {},
-	GatewayTicketV2Capability:   {},
-	capabilityGatewayUDPV2:      {},
-	ManifestShadowCapability:    {},
-	ManifestAuthorityCapability: {},
+	"udp_endpoint_report_v1":     {},
+	"punch_coord_v1":             {},
+	"gateway_ticket_v1":          {},
+	GatewayTicketV2Capability:    {},
+	capabilityGatewayUDPV2:       {},
+	ManifestShadowCapability:     {},
+	ManifestAuthorityCapability:  {},
+	OfflineColdStartCapability:     {},
+	PeerHandshakeNoiseXXCapability: {},
 }
 
 const capabilityUDPEndpointReportV1 = "udp_endpoint_report_v1"
