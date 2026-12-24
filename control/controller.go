@@ -57,6 +57,11 @@ type Controller struct {
 	manifestShadow *manifestShadowManager
 	authorityKeys  *authorityKeySet
 	gatewayMgmt    *gatewayMgmtManager
+
+	punchPolicyMu      sync.RWMutex
+	punchPolicies      map[string]store.NetworkPunchPolicy
+	punchScheduleSeqMu sync.Mutex
+	punchScheduleSeqs  map[string]uint64
 }
 
 type GatewayNodeInfo struct {
@@ -169,15 +174,17 @@ func durationFromEnvSeconds(name string, fallback time.Duration) time.Duration {
 }
 
 var supportedHandshakeCapabilities = map[string]struct{}{
-	"udp_endpoint_report_v1":     {},
-	"punch_coord_v1":             {},
-	"gateway_ticket_v1":          {},
-	GatewayTicketV2Capability:    {},
-	capabilityGatewayUDPV2:       {},
-	ManifestShadowCapability:     {},
-	ManifestAuthorityCapability:  {},
+	"udp_endpoint_report_v1":       {},
+	"punch_coord_v1":               {},
+	"gateway_ticket_v1":            {},
+	GatewayTicketV2Capability:      {},
+	capabilityGatewayUDPV2:         {},
+	ManifestShadowCapability:       {},
+	ManifestAuthorityCapability:    {},
 	OfflineColdStartCapability:     {},
 	PeerHandshakeNoiseXXCapability: {},
+	HRWRendezvousCapability:        {},
+	PeerPunchCoordCapability:       {},
 }
 
 const capabilityUDPEndpointReportV1 = "udp_endpoint_report_v1"
@@ -241,11 +248,16 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		manifestShadow:           newManifestShadowManagerFromEnv(),
 		authorityKeys:            loadAuthorityKeySetFromEnv(),
 		gatewayMgmt:              newGatewayMgmtManager(),
+		punchPolicies:            make(map[string]store.NetworkPunchPolicy),
+		punchScheduleSeqs:        make(map[string]uint64),
 	}
-	if pgStore != nil && ctrl.manifestShadow.IsEnabled() {
+	if pgStore != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
-		ctrl.WarmupManifestShadowHints(ctx)
-		ctrl.RestorePersistentAddressPools(ctx)
+		if ctrl.manifestShadow.IsEnabled() {
+			ctrl.WarmupManifestShadowHints(ctx)
+			ctrl.RestorePersistentAddressPools(ctx)
+		}
+		ctrl.WarmupNetworkPunchPolicies(ctx)
 		cancel()
 	}
 	return ctrl, nil

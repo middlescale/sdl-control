@@ -207,7 +207,8 @@ func writeResponse(stdout, stderr io.Writer, action string, resp adminResponse) 
 		return writeJSON(stdout, resp.ControlTraffic)
 	case "manifest_shadow_status", "manifest_shadow_provision", "manifest_shadow_retire",
 		"manifest_shadow_publish", "manifest_shadow_record_binding", "manifest_shadow_set_enabled",
-		"manifest_authority_set", "manifest_rebind_vip", "gateway_revocation_status", "revocation_retention_set":
+		"manifest_authority_set", "manifest_rebind_vip", "gateway_revocation_status", "revocation_retention_set",
+		"network_punch_policy_get", "network_punch_policy_set":
 		return writeJSON(stdout, resp)
 	case "version":
 		fmt.Fprintln(stdout, valueOrDash(resp.Version))
@@ -858,6 +859,23 @@ func parseManifestShadow(args []string) adminRequest {
 		return adminRequest{Action: "gateway_revocation_status"}
 	case "set-revocation-floor":
 		return adminRequest{Action: "revocation_retention_set", MinRetainedSeq: *minRetained}
+	case "punch-policy":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		return adminRequest{Action: "network_punch_policy_get", NetworkKey: strings.TrimSpace(*networkKey)}
+	case "enable-autonomous-punch":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		v := true
+		return adminRequest{Action: "network_punch_policy_set", NetworkKey: strings.TrimSpace(*networkKey), Enabled: &v}
+	case "disable-autonomous-punch":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		v := false
+		return adminRequest{Action: "network_punch_policy_set", NetworkKey: strings.TrimSpace(*networkKey), Enabled: &v}
 	default:
 		fatalUsage()
 		return adminRequest{}

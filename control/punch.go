@@ -169,8 +169,12 @@ func (c *Controller) BuildPunchStartPacketsFromStatusInNetwork(request *protocol
 		if triggerReason == pb.PunchTriggerReason_PunchTriggerManualRequest {
 			recoveryPunchTarget = srcClient.ClientStatus.RecoveryPunchTarget
 		}
+		punchPolicy := c.GetNetworkPunchPolicy(key)
 		for targetIP, targetClient := range network.Clients {
 			if targetIP == srcIP || !targetClient.ControlOnline || targetClient.ClientStatus == nil {
+				continue
+			}
+			if resolvePairPunchCoordinator(punchPolicy, srcClient, targetClient) == pb.PunchCoordinatorMode_PUNCH_COORDINATOR_PEER {
 				continue
 			}
 			if recoveryPunchTarget != 0 && targetIP != recoveryPunchTarget {

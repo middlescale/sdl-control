@@ -20,12 +20,22 @@ var (
 )
 
 type NetworkAuthorityState struct {
-	Issuer               string
-	NetworkInstanceID    string
-	NetworkKey           string
-	AuthorityEnabled     bool
-	LegacyTicketsAllowed bool
-	AuthorityEnabledAt   *time.Time
+	Issuer                 string
+	NetworkInstanceID      string
+	NetworkKey             string
+	AuthorityEnabled       bool
+	LegacyTicketsAllowed   bool
+	AuthorityEnabledAt     *time.Time
+	AutonomousPunchEnabled bool
+	PunchPolicyEpoch       uint64
+}
+
+type NetworkPunchPolicy struct {
+	Issuer                 string `json:"issuer,omitempty"`
+	NetworkInstanceID      string `json:"network_instance_id,omitempty"`
+	NetworkKey             string `json:"network_key"`
+	AutonomousPunchEnabled bool   `json:"autonomous_punch_enabled"`
+	PunchPolicyEpoch       uint64 `json:"punch_policy_epoch"`
 }
 
 type GatewayAuthorizationRecord struct {
@@ -95,10 +105,14 @@ func (s *Store) GetNetworkAuthorityState(ctx context.Context, issuer, networkKey
 	var st NetworkAuthorityState
 	var enabledAt sql.NullTime
 	err := s.db.QueryRowContext(ctx, `
-		SELECT issuer, network_instance_id::text, network_key, authority_enabled, legacy_tickets_allowed, authority_enabled_at
+		SELECT issuer, network_instance_id::text, network_key, authority_enabled, legacy_tickets_allowed, authority_enabled_at,
+		       autonomous_punch_enabled, punch_policy_epoch
 		FROM um_network_instances
 		WHERE issuer = $1 AND network_key = $2 AND retired_at IS NULL
-	`, issuer, networkKey).Scan(&st.Issuer, &st.NetworkInstanceID, &st.NetworkKey, &st.AuthorityEnabled, &st.LegacyTicketsAllowed, &enabledAt)
+	`, issuer, networkKey).Scan(
+		&st.Issuer, &st.NetworkInstanceID, &st.NetworkKey, &st.AuthorityEnabled, &st.LegacyTicketsAllowed, &enabledAt,
+		&st.AutonomousPunchEnabled, &st.PunchPolicyEpoch,
+	)
 	if err != nil {
 		return st, err
 	}
@@ -118,9 +132,11 @@ func (s *Store) SetNetworkAuthorityMode(ctx context.Context, issuer, networkKey 
 		    legacy_tickets_allowed = $4,
 		    authority_enabled_at = CASE WHEN $3 AND authority_enabled_at IS NULL THEN NOW() ELSE authority_enabled_at END
 		WHERE issuer = $1 AND network_key = $2 AND retired_at IS NULL
-		RETURNING issuer, network_instance_id::text, network_key, authority_enabled, legacy_tickets_allowed, authority_enabled_at
+		RETURNING issuer, network_instance_id::text, network_key, authority_enabled, legacy_tickets_allowed, authority_enabled_at,
+		          autonomous_punch_enabled, punch_policy_epoch
 	`, issuer, networkKey, authorityEnabled, legacyTicketsAllowed).Scan(
 		&st.Issuer, &st.NetworkInstanceID, &st.NetworkKey, &st.AuthorityEnabled, &st.LegacyTicketsAllowed, &enabledAt,
+		&st.AutonomousPunchEnabled, &st.PunchPolicyEpoch,
 	)
 	if err != nil {
 		return st, err
@@ -130,6 +146,50 @@ func (s *Store) SetNetworkAuthorityMode(ctx context.Context, issuer, networkKey 
 		st.AuthorityEnabledAt = &t
 	}
 	return st, nil
+}
+
+func (s *Store) GetNetworkPunchPolicy(ctx context.Context, issuer, networkKey string) (NetworkPunchPolicy, error) {
+	var p NetworkPunchPolicy
+	err := s.db.QueryRowContext(ctx, `
+		SELECT issuer, network_instance_id::text, network_key, autonomous_punch_enabled, punch_policy_epoch
+		FROM um_network_instances
+		WHERE issuer = $1 AND network_key = $2 AND retired_at IS NULL
+	`, issuer, networkKey).Scan(&p.Issuer, &p.NetworkInstanceID, &p.NetworkKey, &p.AutonomousPunchEnabled, &p.PunchPolicyEpoch)
+	return p, err
+}
+
+func (s *Store) SetNetworkAutonomousPunch(ctx context.Context, issuer, networkKey string, enabled bool) (NetworkPunchPolicy, error) {
+	var p NetworkPunchPolicy
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE um_network_instances
+		SET autonomous_punch_enabled = $3,
+		    punch_policy_epoch = punch_policy_epoch + 1
+		WHERE issuer = $1 AND network_key = $2 AND retired_at IS NULL
+		RETURNING issuer, network_instance_id::text, network_key, autonomous_punch_enabled, punch_policy_epoch
+	`, issuer, networkKey, enabled).Scan(&p.Issuer, &p.NetworkInstanceID, &p.NetworkKey, &p.AutonomousPunchEnabled, &p.PunchPolicyEpoch)
+	return p, err
+}
+
+func (s *Store) ListNetworkPunchPolicies(ctx context.Context, issuer string) ([]NetworkPunchPolicy, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT issuer, network_instance_id::text, network_key, autonomous_punch_enabled, punch_policy_epoch
+		FROM um_network_instances
+		WHERE issuer = $1 AND retired_at IS NULL
+		ORDER BY network_key ASC
+	`, issuer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]NetworkPunchPolicy, 0)
+	for rows.Next() {
+		var p NetworkPunchPolicy
+		if err := rows.Scan(&p.Issuer, &p.NetworkInstanceID, &p.NetworkKey, &p.AutonomousPunchEnabled, &p.PunchPolicyEpoch); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) UpsertGatewayAuthorization(ctx context.Context, rec GatewayAuthorizationRecord) (GatewayAuthorizationRecord, error) {

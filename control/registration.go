@@ -266,6 +266,11 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	registrationResp.Epoch = uint32(netInfo.Epoch)
 	registrationResp.DeviceInfoList = buildDeviceInfoList(netInfo.Clients, virtualIP)
 	c.enrichDeviceInfoListExitNodesFromClients(registrationResp.DeviceInfoList, netInfo.Clients)
+	punchPolicy := c.GetNetworkPunchPolicy(networkIdentity.Key())
+	annotateDeviceInfoListPunchCoordinator(punchPolicy, clientInfo, netInfo.Clients, registrationResp.DeviceInfoList)
+	registrationResp.PunchPolicyEpoch = punchPolicy.PunchPolicyEpoch
+	registrationResp.PunchScheduleSeq = c.resetClientPunchScheduleSeq(networkIdentity.Key(), virtualIP)
+	registrationResp.DefaultPunchCoordinator = resolveDefaultPunchCoordinator(punchPolicy, clientInfo)
 
 	c.nc.VirtualNetwork.mutex.Unlock()
 	locked = false
@@ -592,19 +597,37 @@ func (c *Controller) HandlePullDeviceListPacket(request *protocol.Packet) (*prot
 
 func (c *Controller) HandlePullDeviceListPacketInNetwork(request *protocol.Packet, networkKey string) (*protocol.Packet, error) {
 	selfIP := util.IpToUint32(request.SrcIP)
-	deviceList, ok := c.nc.DeviceListByIPInNetwork(networkKey, selfIP)
-	if !ok {
+	var deviceList *pb.DeviceList
+	var selfClient ClientInfo
+	var routeNetworkKey string
+	c.nc.forEachVirtualNetworkRead(networkKey, func(_ string, network *NetworkInfo) bool {
+		client, ok := network.Clients[selfIP]
+		if !ok {
+			return true
+		}
+		selfClient = client
+		routeNetworkKey = networkKey
+		if strings.TrimSpace(routeNetworkKey) == "" {
+			routeNetworkKey = clientNetworkKey(client, network.Group)
+		}
+		deviceInfoList := buildDeviceInfoList(network.Clients, selfIP)
+		c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
+		policy := c.GetNetworkPunchPolicy(routeNetworkKey)
+		annotateDeviceInfoListPunchCoordinator(policy, client, network.Clients, deviceInfoList)
+		deviceList = &pb.DeviceList{
+			Epoch:                   uint32(network.Epoch),
+			DeviceInfoList:          deviceInfoList,
+			PunchPolicyEpoch:        policy.PunchPolicyEpoch,
+			PunchScheduleSeq:        c.nextClientPunchScheduleSeq(routeNetworkKey, selfIP),
+			DefaultPunchCoordinator: resolveDefaultPunchCoordinator(policy, client),
+		}
+		return false
+	})
+	if deviceList == nil {
 		return c.buildDisconnectPacket(request), nil
 	}
-	if client, ok := c.nc.FindClientByVirtualIPInNetwork(networkKey, selfIP); ok {
-		routeNetworkKey := networkKey
-		if strings.TrimSpace(routeNetworkKey) == "" {
-			routeNetworkKey = clientNetworkKey(client, "")
-		}
-		c.enrichDeviceInfoListExitNodes(routeNetworkKey, deviceList.DeviceInfoList)
-		deviceList.GatewayAccessGrants, deviceList.GatewayPolicyRev = c.buildGatewayAccessGrantsForExistingClient(routeNetworkKey, selfIP, client.DeviceId, client.Capabilities)
-		deviceList.ManifestShadowHint = c.ManifestShadowHintForNetwork(routeNetworkKey, client.Capabilities)
-	}
+	deviceList.GatewayAccessGrants, deviceList.GatewayPolicyRev = c.buildGatewayAccessGrantsForExistingClient(routeNetworkKey, selfIP, selfClient.DeviceId, selfClient.Capabilities)
+	deviceList.ManifestShadowHint = c.ManifestShadowHintForNetwork(routeNetworkKey, selfClient.Capabilities)
 	payload, err := proto.Marshal(deviceList)
 	if err != nil {
 		return nil, fmt.Errorf("DeviceList marshal error: %v", err)
@@ -674,6 +697,8 @@ func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetwork(networkKey
 			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
 			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
+			policy := c.GetNetworkPunchPolicy(targetNetworkKey)
+			annotateDeviceInfoListPunchCoordinator(policy, targetClient, network.Clients, deviceInfoList)
 			packet, err := c.buildPushDeviceListPacket(
 				targetNetworkKey,
 				targetIP,
@@ -682,6 +707,9 @@ func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetwork(networkKey
 				gatewayGrants,
 				gatewayPolicyRev,
 				c.ManifestShadowHintForNetwork(targetNetworkKey, targetClient.Capabilities),
+				policy.PunchPolicyEpoch,
+				c.nextClientPunchScheduleSeq(targetNetworkKey, targetIP),
+				resolveDefaultPunchCoordinator(policy, targetClient),
 			)
 			if err != nil {
 				buildErr = err
@@ -712,6 +740,8 @@ func (c *Controller) BuildPushDeviceListPacketsForGatewayChange() ([]*protocol.P
 			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
 			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
+			policy := c.GetNetworkPunchPolicy(targetNetworkKey)
+			annotateDeviceInfoListPunchCoordinator(policy, targetClient, network.Clients, deviceInfoList)
 			packet, err := c.buildPushDeviceListPacket(
 				targetNetworkKey,
 				targetIP,
@@ -720,6 +750,9 @@ func (c *Controller) BuildPushDeviceListPacketsForGatewayChange() ([]*protocol.P
 				gatewayGrants,
 				gatewayPolicyRev,
 				c.ManifestShadowHintForNetwork(targetNetworkKey, targetClient.Capabilities),
+				policy.PunchPolicyEpoch,
+				c.nextClientPunchScheduleSeq(targetNetworkKey, targetIP),
+				resolveDefaultPunchCoordinator(policy, targetClient),
 			)
 			if err != nil {
 				buildErr = err
@@ -753,13 +786,19 @@ func (c *Controller) buildPushDeviceListPacket(
 	gatewayGrants []*pb.GatewayAccessGrant,
 	gatewayPolicyRev uint64,
 	manifestHint *pb.ManifestShadowHint,
+	punchPolicyEpoch uint64,
+	punchScheduleSeq uint64,
+	defaultPunchCoordinator pb.PunchCoordinatorMode,
 ) (*protocol.Packet, error) {
 	push := &pb.DeviceList{
-		Epoch:               epoch,
-		DeviceInfoList:      deviceInfoList,
-		GatewayAccessGrants: gatewayGrants,
-		GatewayPolicyRev:    gatewayPolicyRev,
-		ManifestShadowHint:  manifestHint,
+		Epoch:                   epoch,
+		DeviceInfoList:          deviceInfoList,
+		GatewayAccessGrants:     gatewayGrants,
+		GatewayPolicyRev:        gatewayPolicyRev,
+		ManifestShadowHint:      manifestHint,
+		PunchPolicyEpoch:        punchPolicyEpoch,
+		PunchScheduleSeq:        punchScheduleSeq,
+		DefaultPunchCoordinator: defaultPunchCoordinator,
 	}
 	payload, err := proto.Marshal(push)
 	if err != nil {
