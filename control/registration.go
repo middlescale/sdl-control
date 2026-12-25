@@ -305,7 +305,30 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 				}
 			}
 		}
+		// Ensure half-life pure renewal runs on Check-in before computing the
+		// returned ManifestShadowHint so clients see the renewed issuance_seq.
+		renewCtx, renewCancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
+		if renewed, rErr := c.EnsureManifestRenewedIfHalfLife(renewCtx, networkIdentity.Key()); rErr == nil && renewed {
+			if refreshedHint := c.ManifestShadowHintForNetwork(networkIdentity.Key(), negotiatedCapabilities); refreshedHint != nil {
+				if registrationResp.ManifestAuthorityEnabled {
+					refreshedHint.AuthorityEnabled = true
+				}
+				registrationResp.ManifestShadowHint = refreshedHint
+			}
+		}
+		renewCancel()
 	}
+
+	// Persist member capability set & check-in timestamp, then evaluate
+	// OnDemand dynamic eligibility (auto-downgrading + waking Dormant peers
+	// if a legacy/downgraded client joined).
+	c.RecordClientRegistrationCapabilities(networkIdentity.Key(), registration.GetDeviceId(), negotiatedCapabilities, time.Now())
+	effectiveOnDemand, odPolicy, _ := c.ReconcileOnDemandEligibilityOnRegistration(networkIdentity.Key())
+	registrationResp.OndemandControlEffective = effectiveOnDemand
+	registrationResp.SyncPolicyEpoch = odPolicy.SyncPolicyEpoch
+	registrationResp.SyncMinIntervalSecs = odPolicy.ControlSyncMinSecs
+	registrationResp.SyncMaxIntervalSecs = odPolicy.ControlSyncMaxSecs
+	registrationResp.IdleDisconnectGraceSecs = defaultOnDemandIdleDisconnectGraceSecs
 
 	respBytes, err := proto.Marshal(registrationResp)
 	if err != nil {
@@ -614,12 +637,18 @@ func (c *Controller) HandlePullDeviceListPacketInNetwork(request *protocol.Packe
 		c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 		policy := c.GetNetworkPunchPolicy(routeNetworkKey)
 		annotateDeviceInfoListPunchCoordinator(policy, client, network.Clients, deviceInfoList)
+		effectiveOnDemand, odPolicy, _ := c.EvaluateEffectiveOnDemand(routeNetworkKey)
 		deviceList = &pb.DeviceList{
-			Epoch:                   uint32(network.Epoch),
-			DeviceInfoList:          deviceInfoList,
-			PunchPolicyEpoch:        policy.PunchPolicyEpoch,
-			PunchScheduleSeq:        c.nextClientPunchScheduleSeq(routeNetworkKey, selfIP),
-			DefaultPunchCoordinator: resolveDefaultPunchCoordinator(policy, client),
+			Epoch:                    uint32(network.Epoch),
+			DeviceInfoList:           deviceInfoList,
+			PunchPolicyEpoch:         policy.PunchPolicyEpoch,
+			PunchScheduleSeq:         c.nextClientPunchScheduleSeq(routeNetworkKey, selfIP),
+			DefaultPunchCoordinator:  resolveDefaultPunchCoordinator(policy, client),
+			OndemandControlEffective: effectiveOnDemand,
+			SyncPolicyEpoch:          odPolicy.SyncPolicyEpoch,
+			SyncMinIntervalSecs:      odPolicy.ControlSyncMinSecs,
+			SyncMaxIntervalSecs:      odPolicy.ControlSyncMaxSecs,
+			IdleDisconnectGraceSecs:  defaultOnDemandIdleDisconnectGraceSecs,
 		}
 		return false
 	})
@@ -682,6 +711,10 @@ func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetwork(networkKey
 		}
 		found = true
 		if !changedClient.ControlOnline {
+			return false
+		}
+		changedNetworkKey := clientNetworkKey(changedClient, network.Group)
+		if !c.ShouldBroadcastDeviceListOnPeerChange(changedNetworkKey) {
 			return false
 		}
 		changedScope := clientNetworkScope(changedClient, network.Group)
@@ -790,15 +823,21 @@ func (c *Controller) buildPushDeviceListPacket(
 	punchScheduleSeq uint64,
 	defaultPunchCoordinator pb.PunchCoordinatorMode,
 ) (*protocol.Packet, error) {
+	effectiveOnDemand, odPolicy, _ := c.EvaluateEffectiveOnDemand(networkKey)
 	push := &pb.DeviceList{
-		Epoch:                   epoch,
-		DeviceInfoList:          deviceInfoList,
-		GatewayAccessGrants:     gatewayGrants,
-		GatewayPolicyRev:        gatewayPolicyRev,
-		ManifestShadowHint:      manifestHint,
-		PunchPolicyEpoch:        punchPolicyEpoch,
-		PunchScheduleSeq:        punchScheduleSeq,
-		DefaultPunchCoordinator: defaultPunchCoordinator,
+		Epoch:                    epoch,
+		DeviceInfoList:           deviceInfoList,
+		GatewayAccessGrants:      gatewayGrants,
+		GatewayPolicyRev:         gatewayPolicyRev,
+		ManifestShadowHint:       manifestHint,
+		PunchPolicyEpoch:         punchPolicyEpoch,
+		PunchScheduleSeq:         punchScheduleSeq,
+		DefaultPunchCoordinator:  defaultPunchCoordinator,
+		OndemandControlEffective: effectiveOnDemand,
+		SyncPolicyEpoch:          odPolicy.SyncPolicyEpoch,
+		SyncMinIntervalSecs:      odPolicy.ControlSyncMinSecs,
+		SyncMaxIntervalSecs:      odPolicy.ControlSyncMaxSecs,
+		IdleDisconnectGraceSecs:  defaultOnDemandIdleDisconnectGraceSecs,
 	}
 	payload, err := proto.Marshal(push)
 	if err != nil {

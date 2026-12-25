@@ -31,6 +31,9 @@ type adminRequest struct {
 	Enabled              *bool    `json:"enabled,omitempty"`
 	AllowLegacyTickets   *bool    `json:"allow_legacy_tickets,omitempty"`
 	MinRetainedSeq       uint64   `json:"min_retained_seq,omitempty"`
+	SyncMinIntervalSecs  uint32   `json:"sync_min_interval_secs,omitempty"`
+	SyncMaxIntervalSecs  uint32   `json:"sync_max_interval_secs,omitempty"`
+	ManifestTTLSeconds   int64    `json:"manifest_ttl_seconds,omitempty"`
 }
 
 type adminResponse struct {

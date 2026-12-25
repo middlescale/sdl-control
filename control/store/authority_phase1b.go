@@ -163,7 +163,8 @@ func (s *Store) SetNetworkAutonomousPunch(ctx context.Context, issuer, networkKe
 	err := s.db.QueryRowContext(ctx, `
 		UPDATE um_network_instances
 		SET autonomous_punch_enabled = $3,
-		    punch_policy_epoch = punch_policy_epoch + 1
+		    punch_policy_epoch = punch_policy_epoch + 1,
+		    sync_policy_epoch = sync_policy_epoch + 1
 		WHERE issuer = $1 AND network_key = $2 AND retired_at IS NULL
 		RETURNING issuer, network_instance_id::text, network_key, autonomous_punch_enabled, punch_policy_epoch
 	`, issuer, networkKey, enabled).Scan(&p.Issuer, &p.NetworkInstanceID, &p.NetworkKey, &p.AutonomousPunchEnabled, &p.PunchPolicyEpoch)

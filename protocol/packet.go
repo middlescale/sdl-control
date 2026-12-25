@@ -139,6 +139,8 @@ const (
 	AppProtoGatewayMgmtRevocationBatch  AppProtocol = 44
 	AppProtoGatewayMgmtRevocationAck    AppProtocol = 45
 	AppProtoGatewayMgmtManifestHint     AppProtocol = 46
+	AppProtoGatewayManifestHint         AppProtocol = 47
+	AppProtoGatewayMgmtManifestHintBatch AppProtocol = 48
 	AppProtoUnknown                     AppProtocol = 255
 )
 
@@ -230,6 +232,10 @@ func AppProtocolFromUint8(val uint8) AppProtocol {
 		return AppProtoGatewayMgmtRevocationAck
 	case 46:
 		return AppProtoGatewayMgmtManifestHint
+	case 47:
+		return AppProtoGatewayManifestHint
+	case 48:
+		return AppProtoGatewayMgmtManifestHintBatch
 	default:
 		return AppProtoUnknown
 	}

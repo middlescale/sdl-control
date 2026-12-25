@@ -57,6 +57,9 @@ func (c *Controller) ListDevices(userID string) []DeviceAdminView {
 			device.VirtualIP = util.Uint32ToIP(ip).String()
 			device.ControlOnline = client.ControlOnline
 			device.DataPlaneReachable = client.DataPlaneReachable
+			if client.LastJoin > device.LastCheckinAtUnix {
+				device.LastCheckinAtUnix = client.LastJoin
+			}
 			if updatedAt > device.UpdatedAtUnix {
 				device.UpdatedAtUnix = updatedAt
 			}
@@ -64,6 +67,24 @@ func (c *Controller) ListDevices(userID string) []DeviceAdminView {
 		}
 		return true
 	})
+
+	// Enrich LastCheckinAtUnix from persisted/in-memory check-in timestamps so
+	// admin views report factual event timestamps even when clients are Dormant.
+	c.ondemandPolicyMu.RLock()
+	for nk, byDev := range c.memberCheckinByNet {
+		authGroup, _ := parseShadowNetworkKey(nk)
+		for devID, ts := range byDev {
+			key := authGroup + "\x00" + devID
+			if dev, ok := deviceByGroupDevice[key]; ok && ts > dev.LastCheckinAtUnix {
+				dev.LastCheckinAtUnix = ts
+				if ts > dev.UpdatedAtUnix {
+					dev.UpdatedAtUnix = ts
+				}
+				deviceByGroupDevice[key] = dev
+			}
+		}
+	}
+	c.ondemandPolicyMu.RUnlock()
 
 	devices := make([]DeviceAdminView, 0, len(deviceByGroupDevice))
 	for _, device := range deviceByGroupDevice {

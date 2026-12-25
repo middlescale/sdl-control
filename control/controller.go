@@ -62,6 +62,12 @@ type Controller struct {
 	punchPolicies      map[string]store.NetworkPunchPolicy
 	punchScheduleSeqMu sync.Mutex
 	punchScheduleSeqs  map[string]uint64
+
+	ondemandPolicyMu      sync.RWMutex
+	ondemandPolicies      map[string]store.NetworkOnDemandPolicy
+	ondemandEffectivePrev map[string]bool
+	memberCapsByNet       map[string]map[string][]string
+	memberCheckinByNet    map[string]map[string]int64
 }
 
 type GatewayNodeInfo struct {
@@ -129,6 +135,7 @@ type DeviceAdminView struct {
 	AuthedAtUnix       int64  `json:"authed_at_unix,omitempty"`
 	AuthExpireAtUnix   int64  `json:"auth_expire_at_unix,omitempty"`
 	AuthExpired        bool   `json:"auth_expired,omitempty"`
+	LastCheckinAtUnix  int64  `json:"last_checkin_at_unix,omitempty"`
 	UpdatedAtUnix      int64  `json:"updated_at_unix,omitempty"`
 }
 
@@ -185,6 +192,8 @@ var supportedHandshakeCapabilities = map[string]struct{}{
 	PeerHandshakeNoiseXXCapability: {},
 	HRWRendezvousCapability:        {},
 	PeerPunchCoordCapability:       {},
+	PeerManifestSyncCapability:     {},
+	OnDemandControlCapability:      {},
 }
 
 const capabilityUDPEndpointReportV1 = "udp_endpoint_report_v1"
@@ -250,6 +259,10 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		gatewayMgmt:              newGatewayMgmtManager(),
 		punchPolicies:            make(map[string]store.NetworkPunchPolicy),
 		punchScheduleSeqs:        make(map[string]uint64),
+		ondemandPolicies:         make(map[string]store.NetworkOnDemandPolicy),
+		ondemandEffectivePrev:    make(map[string]bool),
+		memberCapsByNet:          make(map[string]map[string][]string),
+		memberCheckinByNet:       make(map[string]map[string]int64),
 	}
 	if pgStore != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
@@ -258,6 +271,7 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 			ctrl.RestorePersistentAddressPools(ctx)
 		}
 		ctrl.WarmupNetworkPunchPolicies(ctx)
+		ctrl.WarmupNetworkOnDemandPolicies(ctx)
 		cancel()
 	}
 	return ctrl, nil

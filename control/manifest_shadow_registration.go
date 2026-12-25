@@ -37,6 +37,16 @@ func (c *Controller) ReadShadowManifest(networkKey string, vip uint32, deviceID 
 	}
 	var raw [4]byte
 	binary.BigEndian.PutUint32(raw[:], vip)
+	// On-demand half-life fallback (Phase 4 §3.2(1)): if this instance's
+	// published envelope has reached its half-life, coalesce renewal once
+	// before serving so concurrent half-life pulls share the exact same
+	// renewed envelope (issuance_seq + 1).
+	renewCtx, renewCancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
+	if _, rErr := c.EnsureManifestRenewedIfHalfLife(renewCtx, networkKey); rErr != nil {
+		log.Debugf("manifest half-life on-demand renewal skipped network=%s err=%v", networkKey, rErr)
+	}
+	renewCancel()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
 	envelope, err := c.pgStore.ReadShadowManifest(ctx, c.manifestShadow.Issuer(), networkKey, deviceID, netip.AddrFrom4(raw), client.DevicePubKey)

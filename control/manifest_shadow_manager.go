@@ -88,6 +88,7 @@ type manifestShadowManager struct {
 	signingKey       ed25519.PrivateKey
 	trustedKeys      map[string]ed25519.PublicKey
 	ttl              time.Duration
+	ttlEnvExplicit   bool
 	retiredCooldown  time.Duration
 	configError      string
 
@@ -164,6 +165,7 @@ func (m *manifestShadowManager) loadFromEnv() {
 	if ttlRaw := strings.TrimSpace(os.Getenv("SDL_MANIFEST_SHADOW_TTL_SECONDS")); ttlRaw != "" {
 		if secs, err := strconv.ParseInt(ttlRaw, 10, 64); err == nil && secs > 0 {
 			m.ttl = time.Duration(secs) * time.Second
+			m.ttlEnvExplicit = true
 		} else {
 			m.configError = fmt.Sprintf("invalid SDL_MANIFEST_SHADOW_TTL_SECONDS=%q", ttlRaw)
 		}
@@ -1037,7 +1039,8 @@ func (c *Controller) reconcileAndPublishShadowLocked(ctx context.Context, networ
 
 	// Clamp manifest expiry to the earliest member authorization deadline so the
 	// snapshot never outlives any member's authorization window.
-	expires := now.Add(ttl)
+	effectiveTTL := c.resolveEffectiveManifestTTL(ctx, networkKey, ttl)
+	expires := now.Add(effectiveTTL)
 	for _, a := range authority {
 		if a.expiry.Before(expires) {
 			expires = a.expiry
@@ -1200,4 +1203,120 @@ func (c *Controller) ManifestShadowStatus(ctx context.Context) ManifestShadowAdm
 		}
 	}
 	return out
+}
+
+const defaultManifestRenewalScanInterval = 15 * time.Minute
+
+// EnsureManifestRenewedIfHalfLife implements the instance-level serialized
+// half-life renewal coordinator (Phase 4 §3.2(1)): both the periodic 15-minute
+// scanner and the first half-life ManifestShadowPull / Check-in enter this
+// singleflight-serialized check under networkLock(networkKey). Concurrent
+// half-life callers coalesce into ONE pure renewal (issuance_seq + 1) whose
+// config_payload is byte-identical.
+func (c *Controller) EnsureManifestRenewedIfHalfLife(ctx context.Context, networkKey string) (bool, error) {
+	if c == nil || c.pgStore == nil || c.manifestShadow == nil || !c.manifestShadow.IsEnabled() {
+		return false, nil
+	}
+	networkKey = strings.TrimSpace(networkKey)
+	if networkKey == "" || !c.manifestShadow.AllowsNetwork(networkKey) {
+		return false, nil
+	}
+	mu := c.manifestShadow.networkLock(networkKey)
+	mu.Lock()
+	defer mu.Unlock()
+
+	nowMs := time.Now().UnixMilli()
+	// Fast path: check cached hint validity window first (updated inside this lock).
+	c.manifestShadow.hintMu.RLock()
+	entry, hasCached := c.manifestShadow.cachedHints[networkKey]
+	c.manifestShadow.hintMu.RUnlock()
+	if hasCached && entry.hint != nil && entry.issuedAtMs > 0 && entry.expiresAtMs > entry.issuedAtMs {
+		halfLifeMs := entry.issuedAtMs + (entry.expiresAtMs-entry.issuedAtMs)/2
+		if nowMs < halfLifeMs {
+			return false, nil
+		}
+	}
+
+	issuer := c.manifestShadow.Issuer()
+	instanceID, err := c.pgStore.ActiveNetworkInstanceID(ctx, issuer, networkKey)
+	if err != nil {
+		return false, nil
+	}
+	_, _, _, wire, err := c.pgStore.ReadPublishedShadowEnvelope(ctx, issuer, instanceID)
+	if err != nil || len(wire) == 0 {
+		return false, nil
+	}
+	var signed pb.SignedNetworkManifest
+	var manifest pb.NetworkManifest
+	if proto.Unmarshal(wire, &signed) != nil || proto.Unmarshal(signed.Payload, &manifest) != nil {
+		return false, nil
+	}
+	if manifest.IssuedAtUnixMs <= 0 || manifest.ExpiresAtUnixMs <= manifest.IssuedAtUnixMs {
+		return false, nil
+	}
+	// Only trigger proactive half-life pure renewal while the current snapshot
+	// is still within its valid window; an already-expired or future-issued
+	// snapshot must not be silently auto-renewed by a read path.
+	if nowMs < manifest.IssuedAtUnixMs || nowMs >= manifest.ExpiresAtUnixMs {
+		return false, nil
+	}
+	halfLifeMs := manifest.IssuedAtUnixMs + (manifest.ExpiresAtUnixMs-manifest.IssuedAtUnixMs)/2
+	if nowMs < halfLifeMs {
+		return false, nil
+	}
+	// At or past half-life: check whether renewing would actually advance
+	// expires_at_unix_ms (if clamped to earliest member expiry and member expiry
+	// hasn't moved, avoid pointless churn).
+	effectiveTTL := c.resolveEffectiveManifestTTL(ctx, networkKey, c.manifestShadow.ttl)
+	candidateExpMs := time.Now().UTC().Truncate(time.Millisecond).Add(effectiveTTL).UnixMilli()
+	if candidateExpMs <= manifest.ExpiresAtUnixMs {
+		return false, nil
+	}
+
+	_, err = c.reconcileAndPublishShadowLocked(ctx, networkKey, true)
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// StartManifestRenewalScanner periodically scans active instances every 15 min
+// (overridable via SDL_MANIFEST_RENEWAL_SCAN_INTERVAL_SECONDS) and performs
+// coalesced instance-level half-life renewals.
+func (c *Controller) StartManifestRenewalScanner(ctx context.Context) {
+	if c == nil || c.pgStore == nil || c.manifestShadow == nil {
+		return
+	}
+	interval := durationFromEnvSeconds("SDL_MANIFEST_RENEWAL_SCAN_INTERVAL_SECONDS", defaultManifestRenewalScanInterval)
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if !c.manifestShadow.IsEnabled() {
+					continue
+				}
+				scanCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				instances, err := c.pgStore.ListActiveNetworkInstances(scanCtx, c.manifestShadow.Issuer())
+				if err != nil {
+					cancel()
+					continue
+				}
+				for _, inst := range instances {
+					if !c.manifestShadow.AllowsNetwork(inst.NetworkKey) || inst.ConflictBlocked || inst.IssuanceSeq == 0 {
+						continue
+					}
+					if renewed, rErr := c.EnsureManifestRenewedIfHalfLife(scanCtx, inst.NetworkKey); rErr != nil {
+						log.Warnf("manifest half-life scanner renewal failed network=%s err=%v", inst.NetworkKey, rErr)
+					} else if renewed {
+						log.Infof("manifest half-life scanner renewed network=%s", inst.NetworkKey)
+					}
+				}
+				cancel()
+			}
+		}
+	}()
 }

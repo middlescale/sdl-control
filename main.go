@@ -187,6 +187,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("create controller failed: %v", err)
 	}
+	ctrl.StartManifestRenewalScanner(ctx)
 
 	adminSocket := firstNonEmpty(os.Getenv("ADMIN_SOCKET_PATH"), "/run/sdl-control/admin.sock")
 	if err := handlers.StartAdminUnixServer(ctx, ctrl, adminSocket, version); err != nil {

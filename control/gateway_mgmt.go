@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	defaultGatewayAuthTTL         = 7 * 24 * time.Hour
-	defaultGatewayMgmtHeartbeat   = 10 * time.Second
+	defaultGatewayAuthTTL          = 7 * 24 * time.Hour
+	defaultGatewayMgmtHeartbeat    = 10 * time.Second
 	gatewayMgmtAuthFreshnessWindow = 2 * time.Minute
+	gatewayMgmtMaxHintQueueEntries = 4096
+	gatewayMgmtHintBatchMaxItems   = 256
 )
 
 type GatewayMgmtWriteFunc func(pkt *protocol.Packet) error
@@ -36,6 +38,65 @@ type gatewayMgmtSession struct {
 	writeFn       GatewayMgmtWriteFunc
 	writeMu       sync.Mutex
 	connectedAt   time.Time
+
+	// Priority queues: high-priority packets (revocations, heartbeat acks) are
+	// strictly drained before low-priority manifest hints or hint batches.
+	highCh        chan *protocol.Packet
+	lowBatchCh    chan *protocol.Packet
+	hintMu        sync.Mutex
+	pendingHints  map[string]*pb.GatewayManifestHint
+	hintOrder     []string
+	hintWakeCh    chan struct{}
+	stopCh        chan struct{}
+	stopOnce      sync.Once
+	awaitingRevAck bool
+}
+
+func newGatewayMgmtSession(
+	gatewayID string,
+	pubKey []byte,
+	caps []string,
+	ch *pb.GatewayChannel,
+	version string,
+	writeFn GatewayMgmtWriteFunc,
+	connectedAt time.Time,
+	awaitingRevAck bool,
+) *gatewayMgmtSession {
+	s := &gatewayMgmtSession{
+		gatewayID:      gatewayID,
+		gatewayPubKey:  append([]byte(nil), pubKey...),
+		capabilities:   append([]string(nil), caps...),
+		channel:        cloneGatewayChannel(ch),
+		version:        version,
+		writeFn:        writeFn,
+		connectedAt:    connectedAt,
+		highCh:         make(chan *protocol.Packet, 256),
+		lowBatchCh:     make(chan *protocol.Packet, 64),
+		pendingHints:   make(map[string]*pb.GatewayManifestHint),
+		hintWakeCh:     make(chan struct{}, 1),
+		stopCh:         make(chan struct{}),
+		awaitingRevAck: awaitingRevAck,
+	}
+	go s.runWriterLoop()
+	return s
+}
+
+func (s *gatewayMgmtSession) close() {
+	if s == nil {
+		return
+	}
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+	})
+}
+
+func (s *gatewayMgmtSession) writePacketDirect(pkt *protocol.Packet) error {
+	if s == nil || s.writeFn == nil || pkt == nil {
+		return nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.writeFn(pkt)
 }
 
 func (s *gatewayMgmtSession) send(appProto protocol.AppProtocol, payload []byte) error {
@@ -49,9 +110,173 @@ func (s *gatewayMgmtSession) send(appProto protocol.AppProtocol, payload []byte)
 		DstIP:     []byte{0, 0, 0, 2},
 		Payload:   payload,
 	}
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	return s.writeFn(pkt)
+	return s.writePacketDirect(pkt)
+}
+
+func (s *gatewayMgmtSession) enqueueHighPriority(appProto protocol.AppProtocol, payload []byte) bool {
+	if s == nil {
+		return false
+	}
+	pkt := &protocol.Packet{
+		Ver:       protocol.V3,
+		Proto:     protocol.ProtocolService,
+		AppProto:  appProto,
+		SourceTTL: protocol.MAX_TTL,
+		TTL:       protocol.MAX_TTL,
+		SrcIP:     []byte{0, 0, 0, 1},
+		DstIP:     []byte{0, 0, 0, 2},
+		Payload:   payload,
+	}
+	select {
+	case <-s.stopCh:
+		return false
+	case s.highCh <- pkt:
+		return true
+	default:
+		// Never silently drop a revocation: fall back to direct serialized write.
+		go func() {
+			if err := s.writePacketDirect(pkt); err != nil {
+				log.Warnf("gateway mgmt high-priority fallback write failed gateway=%s app=%d err=%v", s.gatewayID, appProto, err)
+			}
+		}()
+		return true
+	}
+}
+
+func (s *gatewayMgmtSession) enqueueLowBatch(pkt *protocol.Packet) {
+	if s == nil || pkt == nil {
+		return
+	}
+	select {
+	case <-s.stopCh:
+		return
+	case s.lowBatchCh <- pkt:
+	default:
+		// Low-priority batch queue full: drop silently rather than blocking revocations.
+	}
+}
+
+func gatewayHintCoalesceKey(h *pb.GatewayManifestHint) string {
+	return h.GetIssuer() + "\x00" + hex.EncodeToString(h.GetNetworkInstanceId())
+}
+
+func mergeMinimalManifestHint(dst, src *pb.GatewayManifestHint) *pb.GatewayManifestHint {
+	if dst == nil {
+		return proto.Clone(src).(*pb.GatewayManifestHint)
+	}
+	merged := proto.Clone(dst).(*pb.GatewayManifestHint)
+	if src.GetRevision() > merged.GetRevision() ||
+		(src.GetRevision() == merged.GetRevision() && src.GetIssuanceSeq() > merged.GetIssuanceSeq()) {
+		merged.Revision = src.GetRevision()
+		merged.IssuanceSeq = src.GetIssuanceSeq()
+	}
+	if src.GetPolicyEpoch() > merged.GetPolicyEpoch() {
+		merged.PolicyEpoch = src.GetPolicyEpoch()
+	}
+	return merged
+}
+
+func (s *gatewayMgmtSession) enqueueMinimalHint(hint *pb.GatewayManifestHint) {
+	if s == nil || hint == nil || hint.GetIssuer() == "" || len(hint.GetNetworkInstanceId()) != 16 {
+		return
+	}
+	if !hasCapability(s.capabilities, ManifestNotifyCapability) {
+		return
+	}
+	key := gatewayHintCoalesceKey(hint)
+	s.hintMu.Lock()
+	if existing, ok := s.pendingHints[key]; ok {
+		s.pendingHints[key] = mergeMinimalManifestHint(existing, hint)
+	} else {
+		if len(s.pendingHints) >= gatewayMgmtMaxHintQueueEntries && len(s.hintOrder) > 0 {
+			oldest := s.hintOrder[0]
+			s.hintOrder = s.hintOrder[1:]
+			delete(s.pendingHints, oldest)
+		}
+		s.pendingHints[key] = proto.Clone(hint).(*pb.GatewayManifestHint)
+		s.hintOrder = append(s.hintOrder, key)
+	}
+	s.hintMu.Unlock()
+	select {
+	case s.hintWakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (s *gatewayMgmtSession) popNextHint() *pb.GatewayManifestHint {
+	s.hintMu.Lock()
+	defer s.hintMu.Unlock()
+	for len(s.hintOrder) > 0 {
+		key := s.hintOrder[0]
+		s.hintOrder = s.hintOrder[1:]
+		if h, ok := s.pendingHints[key]; ok {
+			delete(s.pendingHints, key)
+			return h
+		}
+	}
+	return nil
+}
+
+func (s *gatewayMgmtSession) drainHighPriority() bool {
+	for {
+		select {
+		case <-s.stopCh:
+			return false
+		case pkt := <-s.highCh:
+			if err := s.writePacketDirect(pkt); err != nil {
+				log.Warnf("gateway mgmt high-priority write failed gateway=%s app=%d err=%v", s.gatewayID, pkt.AppProto, err)
+			}
+		default:
+			return true
+		}
+	}
+}
+
+func (s *gatewayMgmtSession) runWriterLoop() {
+	for {
+		// Always drain ALL high-priority packets (revocations) before touching
+		// any low-priority hint or hint batch.
+		if !s.drainHighPriority() {
+			return
+		}
+
+		// Try low-priority batch or hint if available, prioritizing highCh on wakeup.
+		select {
+		case <-s.stopCh:
+			return
+		case pkt := <-s.highCh:
+			if err := s.writePacketDirect(pkt); err != nil {
+				log.Warnf("gateway mgmt high-priority write failed gateway=%s app=%d err=%v", s.gatewayID, pkt.AppProto, err)
+			}
+			continue
+		default:
+		}
+
+		if hint := s.popNextHint(); hint != nil {
+			payload, err := proto.Marshal(&pb.GatewayMgmtManifestHint{
+				MinimalHint: hint,
+			})
+			if err == nil {
+				_ = s.send(protocol.AppProtoGatewayMgmtManifestHint, payload)
+			}
+			continue
+		}
+
+		select {
+		case <-s.stopCh:
+			return
+		case pkt := <-s.highCh:
+			if err := s.writePacketDirect(pkt); err != nil {
+				log.Warnf("gateway mgmt high-priority write failed gateway=%s app=%d err=%v", s.gatewayID, pkt.AppProto, err)
+			}
+		case batchPkt := <-s.lowBatchCh:
+			if !s.drainHighPriority() {
+				return
+			}
+			_ = s.writePacketDirect(batchPkt)
+		case <-s.hintWakeCh:
+		}
+	}
 }
 
 type gatewayMgmtPendingChallenge struct {
@@ -98,6 +323,9 @@ func (m *gatewayMgmtManager) unregisterSession(gatewayID string, sess *gatewayMg
 	m.mu.Lock()
 	if cur, ok := m.sessions[gatewayID]; ok && (sess == nil || cur == sess) {
 		delete(m.sessions, gatewayID)
+		cur.close()
+	} else if sess != nil {
+		sess.close()
 	}
 	m.mu.Unlock()
 }
@@ -326,21 +554,6 @@ func (c *Controller) HandleGatewayMgmtAuthPacket(
 		authSeq,
 	)
 
-	sess := &gatewayMgmtSession{
-		gatewayID:     pending.gatewayID,
-		gatewayPubKey: append([]byte(nil), pending.gatewayPubKey...),
-		capabilities:  append([]string(nil), pending.capabilities...),
-		channel:       cloneGatewayChannel(pending.channel),
-		version:       pending.version,
-		writeFn:       writeFn,
-		connectedAt:   now,
-	}
-	c.gatewayMgmt.mu.Lock()
-	c.gatewayMgmt.sessions[pending.gatewayID] = sess
-	c.gatewayMgmt.mu.Unlock()
-	state.GatewayID = pending.gatewayID
-	state.Session = sess
-
 	var minRetained, latestSeq uint64
 	if c.pgStore != nil && issuer != "" {
 		minRetained, latestSeq, _ = c.pgStore.GetRevocationBounds(ctx, issuer)
@@ -361,16 +574,45 @@ func (c *Controller) HandleGatewayMgmtAuthPacket(
 		RevocationBaselineSeq: minRetained,
 		LatestRevocationSeq:   latestSeq,
 		HeartbeatIntervalSecs: c.gatewayMgmt.hbSecs,
-		Capabilities:          []string{GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability, GatewayOfflineAuthCapability},
+		Capabilities:          []string{GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability, GatewayOfflineAuthCapability, ManifestNotifyCapability},
 	}
 
 	var followups []*protocol.Packet
+	needRevocationSync := false
 	if c.pgStore != nil && issuer != "" {
 		if batchPkt, err := c.buildGatewayRevocationSyncPacket(ctx, issuer, pending.ackedRevSeq, pending.ackedBaselineSeq, pkt.DstIP, pkt.SrcIP); err != nil {
 			log.Warnf("gateway revocation initial sync failed gateway=%s err=%v", pending.gatewayID, err)
 		} else if batchPkt != nil {
 			followups = append(followups, batchPkt)
+			needRevocationSync = true
 		}
+	}
+
+	sess := newGatewayMgmtSession(
+		pending.gatewayID,
+		pending.gatewayPubKey,
+		pending.capabilities,
+		pending.channel,
+		pending.version,
+		writeFn,
+		now,
+		needRevocationSync,
+	)
+	c.gatewayMgmt.mu.Lock()
+	if prev, ok := c.gatewayMgmt.sessions[pending.gatewayID]; ok && prev != nil {
+		prev.close()
+	}
+	c.gatewayMgmt.sessions[pending.gatewayID] = sess
+	c.gatewayMgmt.mu.Unlock()
+	state.GatewayID = pending.gatewayID
+	state.Session = sess
+
+	// Only attach initial manifest hint batches immediately if no revocation
+	// baseline/delta is pending; otherwise defer until GatewayMgmtRevocationAck
+	// confirms revocations are persisted (revocation strictly before hints).
+	if !needRevocationSync && hasCapability(pending.capabilities, ManifestNotifyCapability) {
+		hintBatches := c.buildGatewayInitialHintBatchPackets(ctx, issuer, pkt.DstIP, pkt.SrcIP)
+		followups = append(followups, hintBatches...)
 	}
 
 	return c.buildGatewayMgmtWelcomePacket(pkt, welcome), followups, nil
@@ -516,7 +758,77 @@ func (c *Controller) HandleGatewayMgmtRevocationAckPacket(
 	c.gatewayMu.Lock()
 	c.gatewayGrantCache = make(map[string]cachedGatewayGrant)
 	c.gatewayMu.Unlock()
+
+	// If this gateway reconnected with pending revocation sync, now that
+	// revocations are acknowledged we can safely enqueue active manifest hint
+	// batches onto the low-priority queue.
+	if state.Session != nil && hasCapability(state.Session.capabilities, ManifestNotifyCapability) {
+		state.Session.hintMu.Lock()
+		sendInitial := state.Session.awaitingRevAck
+		state.Session.awaitingRevAck = false
+		state.Session.hintMu.Unlock()
+		if sendInitial {
+			for _, batchPkt := range c.buildGatewayInitialHintBatchPackets(ctx, issuer, pkt.DstIP, pkt.SrcIP) {
+				state.Session.enqueueLowBatch(batchPkt)
+			}
+		}
+	}
 	return nil
+}
+
+func (c *Controller) buildGatewayInitialHintBatchPackets(
+	ctx context.Context,
+	issuer string,
+	srcIP, dstIP []byte,
+) []*protocol.Packet {
+	if c == nil || c.pgStore == nil || issuer == "" {
+		return nil
+	}
+	rows, err := c.pgStore.ListActivePublishedManifestHints(ctx, issuer)
+	if err != nil || len(rows) == 0 {
+		return nil
+	}
+	hints := make([]*pb.GatewayManifestHint, 0, len(rows))
+	for _, r := range rows {
+		idBytes, err := decodeInstanceUUIDBytes(r.NetworkInstanceID)
+		if err != nil {
+			continue
+		}
+		hints = append(hints, &pb.GatewayManifestHint{
+			Issuer:            r.Issuer,
+			NetworkInstanceId: idBytes,
+			Revision:          r.Revision,
+			IssuanceSeq:       r.IssuanceSeq,
+			PolicyEpoch:       r.SyncPolicyEpoch,
+		})
+	}
+	if len(hints) == 0 {
+		return nil
+	}
+	var out []*protocol.Packet
+	for start := 0; start < len(hints); start += gatewayMgmtHintBatchMaxItems {
+		end := start + gatewayMgmtHintBatchMaxItems
+		if end > len(hints) {
+			end = len(hints)
+		}
+		payload, err := proto.Marshal(&pb.GatewayMgmtManifestHintBatch{
+			Hints: hints[start:end],
+		})
+		if err != nil {
+			continue
+		}
+		out = append(out, &protocol.Packet{
+			Ver:       protocol.V3,
+			Proto:     protocol.ProtocolService,
+			AppProto:  protocol.AppProtoGatewayMgmtManifestHintBatch,
+			SourceTTL: protocol.MAX_TTL,
+			TTL:       protocol.MAX_TTL,
+			SrcIP:     srcIP,
+			DstIP:     dstIP,
+			Payload:   payload,
+		})
+	}
+	return out
 }
 
 func (c *Controller) buildGatewayMgmtWelcomePacket(reqPkt *protocol.Packet, welcome *pb.GatewayMgmtWelcome) *protocol.Packet {
@@ -645,11 +957,16 @@ func (c *Controller) PushRevocationToConnectedGateways(rec store.PersistedRevoca
 		return
 	}
 	for _, sess := range c.gatewayMgmt.connectedSessionsSnapshot() {
-		go func(s *gatewayMgmtSession) {
-			if err := s.send(protocol.AppProtoGatewayMgmtRevocationBatch, payload); err != nil {
-				log.Warnf("push revocation seq=%d to gateway=%s failed: %v", rec.RevocationSeq, s.gatewayID, err)
-			}
-		}(sess)
+		sess.enqueueHighPriority(protocol.AppProtoGatewayMgmtRevocationBatch, payload)
+	}
+}
+
+func (c *Controller) PushMinimalManifestHintToConnectedGateways(hint *pb.GatewayManifestHint) {
+	if c == nil || c.gatewayMgmt == nil || hint == nil || hint.GetIssuer() == "" || len(hint.GetNetworkInstanceId()) != 16 {
+		return
+	}
+	for _, sess := range c.gatewayMgmt.connectedSessionsSnapshot() {
+		sess.enqueueMinimalHint(hint)
 	}
 }
 
@@ -657,17 +974,15 @@ func (c *Controller) PushManifestHintToConnectedGateways(hint *pb.ManifestShadow
 	if c == nil || c.gatewayMgmt == nil || hint == nil {
 		return
 	}
-	payload, err := proto.Marshal(&pb.GatewayMgmtManifestHint{
-		Hint: proto.Clone(hint).(*pb.ManifestShadowHint),
-	})
-	if err != nil {
-		return
+	policy := c.GetNetworkOnDemandPolicy(hint.GetNetworkKey())
+	minimal := &pb.GatewayManifestHint{
+		Issuer:            hint.GetIssuer(),
+		NetworkInstanceId: append([]byte(nil), hint.GetNetworkInstanceId()...),
+		Revision:          hint.GetRevision(),
+		IssuanceSeq:       hint.GetIssuanceSeq(),
+		PolicyEpoch:       policy.SyncPolicyEpoch,
 	}
-	for _, sess := range c.gatewayMgmt.connectedSessionsSnapshot() {
-		go func(s *gatewayMgmtSession) {
-			_ = s.send(protocol.AppProtoGatewayMgmtManifestHint, payload)
-		}(sess)
-	}
+	c.PushMinimalManifestHintToConnectedGateways(minimal)
 }
 
 func (c *Controller) checkGatewayIdentityApproval(gatewayID, endpoint string, pubKey []byte) (bool, string) {

@@ -47,8 +47,11 @@ type adminRequest struct {
 	DevicePubKey string   `json:"device_pub_key,omitempty"`
 	ForceRenew         bool     `json:"force_renew,omitempty"`
 	Enabled            *bool    `json:"enabled,omitempty"`
-	AllowLegacyTickets *bool    `json:"allow_legacy_tickets,omitempty"`
-	MinRetainedSeq     uint64   `json:"min_retained_seq,omitempty"`
+	AllowLegacyTickets  *bool  `json:"allow_legacy_tickets,omitempty"`
+	MinRetainedSeq      uint64 `json:"min_retained_seq,omitempty"`
+	SyncMinIntervalSecs uint32 `json:"sync_min_interval_secs,omitempty"`
+	SyncMaxIntervalSecs uint32 `json:"sync_max_interval_secs,omitempty"`
+	ManifestTTLSeconds  int64  `json:"manifest_ttl_seconds,omitempty"`
 }
 
 type adminResponse struct {
@@ -809,6 +812,9 @@ func parseManifestShadow(args []string) adminRequest {
 	allowLegacy := fs.Bool("allow-legacy-tickets", false, "allow legacy HMAC tickets while authority is enabled")
 	ttlSeconds := fs.Int64("ttl-seconds", 0, "optional risk window TTL seconds for VIP rebind")
 	minRetained := fs.Uint64("min-seq", 1, "minimum retained revocation sequence")
+	syncMinSecs := fs.Uint("sync-min-secs", 0, "minimum ondemand check-in interval seconds")
+	syncMaxSecs := fs.Uint("sync-max-secs", 0, "maximum ondemand check-in interval seconds")
+	manifestTTLSecs := fs.Int64("manifest-ttl-secs", 0, "per-network manifest TTL seconds")
 	_ = fs.Parse(args[1:])
 	switch sub {
 	case "status":
@@ -876,6 +882,37 @@ func parseManifestShadow(args []string) adminRequest {
 		}
 		v := false
 		return adminRequest{Action: "network_punch_policy_set", NetworkKey: strings.TrimSpace(*networkKey), Enabled: &v}
+	case "ondemand-policy":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		return adminRequest{Action: "network_ondemand_policy_get", NetworkKey: strings.TrimSpace(*networkKey)}
+	case "enable-ondemand-control":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		v := true
+		return adminRequest{
+			Action:              "network_ondemand_policy_set",
+			NetworkKey:          strings.TrimSpace(*networkKey),
+			Enabled:             &v,
+			SyncMinIntervalSecs: uint32(*syncMinSecs),
+			SyncMaxIntervalSecs: uint32(*syncMaxSecs),
+			ManifestTTLSeconds:  *manifestTTLSecs,
+		}
+	case "disable-ondemand-control":
+		if strings.TrimSpace(*networkKey) == "" {
+			fatalUsage()
+		}
+		v := false
+		return adminRequest{
+			Action:              "network_ondemand_policy_set",
+			NetworkKey:          strings.TrimSpace(*networkKey),
+			Enabled:             &v,
+			SyncMinIntervalSecs: uint32(*syncMinSecs),
+			SyncMaxIntervalSecs: uint32(*syncMaxSecs),
+			ManifestTTLSeconds:  *manifestTTLSecs,
+		}
 	default:
 		fatalUsage()
 		return adminRequest{}

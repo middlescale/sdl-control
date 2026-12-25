@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -592,14 +593,25 @@ func (c *Controller) buildGatewayAccessGrantsLocked(
 	if opts.refresh && opts.lastSessionID != 0 {
 		opts.lastSessionIDValid = c.gatewayGrantSessionKnownLocked(networkKey, virtualIP, deviceID, opts.lastSessionID)
 	}
-	hardExpire := now.Add(gatewayGrantHardTTL)
+	grantTTL := gatewayGrantHardTTL
+	softLead := gatewayGrantSoftRefreshLead
+	odEnabled := c.GetNetworkOnDemandPolicy(networkKey).OnDemandControlEnabled
+	if odEnabled && strings.TrimSpace(os.Getenv("GATEWAY_GRANT_HARD_TTL_SECONDS")) == "" {
+		grantTTL = durationFromEnvSeconds("GATEWAY_GRANT_ONDEMAND_HARD_TTL_SECONDS", 72*time.Hour)
+		softLead = grantTTL / 2
+	}
+	hardExpire := now.Add(grantTTL)
 	if authCtx.hasBinding && !authCtx.bindingAuthorizedUntil.IsZero() && authCtx.bindingAuthorizedUntil.Before(hardExpire) {
 		hardExpire = authCtx.bindingAuthorizedUntil
 	}
 	if !hardExpire.After(now) {
 		return nil, policyRev, false
 	}
-	softRefreshAfter := hardExpire.Add(-gatewayGrantSoftRefreshLead)
+	softRefreshAfter := hardExpire.Add(-softLead)
+	halfWindow := now.Add(hardExpire.Sub(now) / 2)
+	if softRefreshAfter.Before(now) || (odEnabled && softRefreshAfter.After(halfWindow)) {
+		softRefreshAfter = halfWindow
+	}
 	leaseSecs := uint32(gatewayGrantLease / time.Second)
 	graceSecs := uint32(gatewayGrantGrace / time.Second)
 	grants := make([]*pb.GatewayAccessGrant, 0, len(nodes))

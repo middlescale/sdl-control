@@ -7,7 +7,7 @@ func TestLatestMigrationVersionControlIncludesNetworkInstances(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LatestMigrationVersion failed: %v", err)
 	}
-	if version != "0009_control_punch_policy_epoch" {
+	if version != "0010_control_ondemand_sync" {
 		t.Fatalf("unexpected latest control migration %q", version)
 	}
 }

@@ -118,10 +118,21 @@ func (c *Controller) SetNetworkAutonomousPunch(ctx context.Context, networkKey s
 		}
 		c.punchPolicies[networkKey] = p
 		c.punchPolicyMu.Unlock()
+		// Sync ondemand cache (SetNetworkAutonomousPunch also bumped sync_policy_epoch in DB)
+		// and wake Dormant clients via Gateway hint.
+		if odPolicy, odErr := c.pgStore.GetNetworkOnDemandPolicy(ctx, issuer, networkKey); odErr == nil {
+			normalizeOnDemandPolicyDefaults(&odPolicy)
+			c.ondemandPolicyMu.Lock()
+			if c.ondemandPolicies == nil {
+				c.ondemandPolicies = make(map[string]store.NetworkOnDemandPolicy)
+			}
+			c.ondemandPolicies[networkKey] = odPolicy
+			c.ondemandPolicyMu.Unlock()
+			c.PushPolicyWakeupHintToConnectedGateways(networkKey, odPolicy)
+		}
 		return p, nil
 	}
 	c.punchPolicyMu.Lock()
-	defer c.punchPolicyMu.Unlock()
 	if c.punchPolicies == nil {
 		c.punchPolicies = make(map[string]store.NetworkPunchPolicy)
 	}
@@ -132,6 +143,10 @@ func (c *Controller) SetNetworkAutonomousPunch(ctx context.Context, networkKey s
 	cur.AutonomousPunchEnabled = enabled
 	cur.PunchPolicyEpoch++
 	c.punchPolicies[networkKey] = cur
+	c.punchPolicyMu.Unlock()
+
+	odPolicy := c.bumpSyncPolicyEpochAndCache(networkKey)
+	c.PushPolicyWakeupHintToConnectedGateways(networkKey, odPolicy)
 	return cur, nil
 }
 
