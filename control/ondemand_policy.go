@@ -347,10 +347,15 @@ func (c *Controller) EvaluateEffectiveOnDemand(networkKey string) (bool, store.N
 
 	// Also inspect live registered clients and in-memory capability records so
 	// newly registered or downgraded clients are reflected immediately even
-	// before DB capture finishes (or in memory-only unit tests).
+	// before DB capture finishes (or in memory-only unit tests). Skip offline
+	// DB-restored VIP placeholders that have never registered in this Control
+	// process: Postgres is already the authoritative capability source above.
 	c.nc.forEachVirtualNetworkRead(networkKey, func(_ string, network *NetworkInfo) bool {
 		for _, client := range network.Clients {
 			if client.DeviceId == "" {
+				continue
+			}
+			if !client.ControlOnline && client.LastJoin == 0 && len(client.Capabilities) == 0 && c.pgStore != nil {
 				continue
 			}
 			memberCount++

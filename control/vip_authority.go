@@ -55,6 +55,14 @@ func (c *Controller) RestorePersistentAddressPools(ctx context.Context) {
 		if err != nil {
 			continue
 		}
+		capsByDevice := make(map[string][]string, len(snap.ActiveBindings))
+		if members, mErr := c.pgStore.ListMemberCheckinsForInstance(ctx, issuer, inst.NetworkInstanceID, now); mErr == nil {
+			for _, m := range members {
+				if caps := parseCapabilitiesCSV(m.LastCapabilities); len(caps) > 0 {
+					capsByDevice[m.DeviceID] = caps
+				}
+			}
+		}
 		c.nc.VirtualNetwork.mutex.Lock()
 		netInfo, exists := c.nc.VirtualNetwork.data[inst.NetworkKey]
 		if !exists {
@@ -72,6 +80,7 @@ func (c *Controller) RestorePersistentAddressPools(ctx context.Context) {
 					NetworkKey:    inst.NetworkKey,
 					AuthGroup:     authGroup,
 					VirtualIp:     vip,
+					Capabilities:  capsByDevice[devID],
 					ControlOnline: false,
 				})
 			}

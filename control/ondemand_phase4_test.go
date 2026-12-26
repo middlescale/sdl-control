@@ -480,3 +480,47 @@ func TestCoalescedHalfLifeRenewalAndReconnectHintBatchPostgres(t *testing.T) {
 		t.Fatal("expected GatewayMgmtManifestHintBatch after GatewayMgmtRevocationAck")
 	}
 }
+
+func TestEvaluateEffectiveOnDemandPreservesHydratedDormantPlaceholder(t *testing.T) {
+	cfg := &config.Config{
+		Gateway:             net.IPv4(10, 26, 0, 1),
+		Netmask:             "255.255.255.0",
+		Domain:              "ms.net",
+		GatewayTicketSecret: "test-secret-0123456789abcdef0123456789",
+		Groups: map[string]config.GroupConfig{
+			"sales.ms.net": {Gateway: net.IPv4(10, 26, 0, 1), Netmask: "255.255.255.0"},
+		},
+	}
+	t.Setenv("GATEWAY_STORE_JSON_PATH", t.TempDir()+"/gateways.json")
+	ctrl, err := NewController(cfg, nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := ctrl.SetNetworkAutonomousPunch(ctx, "sales.ms.net", true); err != nil {
+		t.Fatalf("SetNetworkAutonomousPunch: %v", err)
+	}
+	if _, err := ctrl.SetNetworkOnDemandControl(ctx, "sales.ms.net", true, 0, 0, 0); err != nil {
+		t.Fatalf("SetNetworkOnDemandControl: %v", err)
+	}
+
+	// Simulate RestorePersistentAddressPools hydrating an offline Dormant member
+	// with persisted modern capabilities after a Control restart.
+	netInfo := NewNetworkInfo("sales.ms.net", net.IPv4Mask(255, 255, 255, 0), net.IPv4(10, 26, 0, 1), nil)
+	netInfo.UpsertClient(0x0a1a0002, ClientInfo{
+		DeviceId:      "dev-dormant-modern",
+		NetworkKey:    "sales.ms.net",
+		AuthGroup:     "sales.ms.net",
+		VirtualIp:     0x0a1a0002,
+		Capabilities:  []string{PeerPunchCoordCapability, OnDemandControlCapability},
+		ControlOnline: false,
+	})
+	ctrl.nc.VirtualNetwork.mutex.Lock()
+	ctrl.nc.VirtualNetwork.data["sales.ms.net"] = netInfo
+	ctrl.nc.VirtualNetwork.mutex.Unlock()
+
+	effective, _, missing := ctrl.EvaluateEffectiveOnDemand("sales.ms.net")
+	if !effective || len(missing) != 0 {
+		t.Fatalf("expected hydrated dormant modern member to keep OnDemand effective, got effective=%v missing=%v", effective, missing)
+	}
+}

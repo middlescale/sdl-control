@@ -66,6 +66,7 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet) (*protoco
 		Version:           "goversion-1.0.0",
 		Capabilities:      negotiatedCapabilities,
 		RegistrationNonce: registrationNonce,
+		ServerTimeUnixMs:  time.Now().UnixMilli(),
 	}
 	playload, err := proto.Marshal(rsp)
 	if err != nil {
@@ -329,6 +330,7 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	registrationResp.SyncMinIntervalSecs = odPolicy.ControlSyncMinSecs
 	registrationResp.SyncMaxIntervalSecs = odPolicy.ControlSyncMaxSecs
 	registrationResp.IdleDisconnectGraceSecs = defaultOnDemandIdleDisconnectGraceSecs
+	registrationResp.ServerTimeUnixMs = time.Now().UnixMilli()
 
 	respBytes, err := proto.Marshal(registrationResp)
 	if err != nil {
@@ -657,6 +659,7 @@ func (c *Controller) HandlePullDeviceListPacketInNetwork(request *protocol.Packe
 	}
 	deviceList.GatewayAccessGrants, deviceList.GatewayPolicyRev = c.buildGatewayAccessGrantsForExistingClient(routeNetworkKey, selfIP, selfClient.DeviceId, selfClient.Capabilities)
 	deviceList.ManifestShadowHint = c.ManifestShadowHintForNetwork(routeNetworkKey, selfClient.Capabilities)
+	deviceList.ServerTimeUnixMs = time.Now().UnixMilli()
 	payload, err := proto.Marshal(deviceList)
 	if err != nil {
 		return nil, fmt.Errorf("DeviceList marshal error: %v", err)
@@ -1028,6 +1031,7 @@ func (c *Controller) HandleRefreshGatewayGrantPacketInNetwork(request *protocol.
 		resp.GatewayPolicyRev = gatewayPolicyRev
 		resp.Result = pb.RefreshGatewayGrantResult_REFRESH_GATEWAY_GRANT_RESULT_TEMPORARILY_UNAVAILABLE
 	}
+	resp.ServerTimeUnixMs = time.Now().UnixMilli()
 	payload, err := proto.Marshal(resp)
 	if err != nil {
 		return nil, err
