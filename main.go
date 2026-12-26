@@ -187,6 +187,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("create controller failed: %v", err)
 	}
+	// Run ctrl.Stop() via defer AFTER pgStore.Close() was deferred so graceful
+	// shutdown synchronously flushes legacy audit clean_shutdown=TRUE before
+	// closing PostgreSQL or exiting main().
+	defer ctrl.Stop()
 	ctrl.StartManifestRenewalScanner(ctx)
 
 	adminSocket := firstNonEmpty(os.Getenv("ADMIN_SOCKET_PATH"), "/run/sdl-control/admin.sock")
@@ -230,7 +234,6 @@ func main() {
 	go func() {
 		<-sigs
 		cancel()
-		ctrl.Stop()
 	}()
 
 	handlers.StartHTTP3Server(ctx, ctrl, listenAddr, tlsConfig)

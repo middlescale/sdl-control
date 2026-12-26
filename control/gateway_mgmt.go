@@ -685,7 +685,35 @@ func (c *Controller) HandleGatewayMgmtHeartbeatPacket(
 
 	var latestSeq uint64
 	var followups []*protocol.Packet
+	gwRunID := strings.TrimSpace(req.GetGatewayRunId())
+	finalReportAcked := false
 	if c.pgStore != nil && issuer != "" {
+		if gwRunID != "" {
+			gapThreshold := defaultLegacyAuditDowntimeGap
+			if c.legacyAudit != nil && c.legacyAudit.gapThreshold > 0 {
+				gapThreshold = c.legacyAudit.gapThreshold
+			}
+			telNow := now
+			if c.legacyAudit != nil {
+				telNow = c.legacyAudit.now()
+			}
+			if _, telErr := c.pgStore.RecordGatewayLegacyTelemetry(
+				ctx,
+				issuer,
+				state.GatewayID,
+				gwRunID,
+				int64(req.GetLegacyHmacTicketsAcceptedTotal()),
+				int64(req.GetLegacyHmacTicketsRejectedTotal()),
+				int(req.GetLegacyScopeActiveSessions()),
+				req.GetFinalReport(),
+				telNow,
+				gapThreshold,
+			); telErr != nil {
+				log.Warnf("record gateway legacy telemetry failed gateway=%s run_id=%s: %v", state.GatewayID, gwRunID, telErr)
+			} else if req.GetFinalReport() {
+				finalReportAcked = true
+			}
+		}
 		_, latestSeq, _ = c.pgStore.GetRevocationBounds(ctx, issuer)
 		if req.GetAckedRevocationSeq() < latestSeq {
 			cur, _ := c.pgStore.GetGatewayRevocationCursor(ctx, issuer, state.GatewayID)
@@ -701,6 +729,8 @@ func (c *Controller) HandleGatewayMgmtHeartbeatPacket(
 		ServerTimeUnixMs:    now.UnixMilli(),
 		LatestRevocationSeq: latestSeq,
 		SignedGatewayAuth:   renewedAuth,
+		GatewayRunId:        gwRunID,
+		FinalReportAcked:    finalReportAcked,
 	})
 	if err != nil {
 		return nil, nil, err

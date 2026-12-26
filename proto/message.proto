@@ -336,6 +336,11 @@ message GatewayMgmtHeartbeat {
     string gateway_version = 5;
     uint64 acked_revocation_seq = 6;
     uint32 active_sessions = 7;
+    string gateway_run_id = 8;
+    uint64 legacy_hmac_tickets_accepted_total = 9;
+    uint64 legacy_hmac_tickets_rejected_total = 10;
+    uint32 legacy_scope_active_sessions = 11;
+    bool final_report = 12;
 }
 message GatewayMgmtHeartbeatAck {
     bool ok = 1;
@@ -343,6 +348,8 @@ message GatewayMgmtHeartbeatAck {
     int64 server_time_unix_ms = 3;
     uint64 latest_revocation_seq = 4;
     bytes signed_gateway_auth = 5;
+    string gateway_run_id = 6;
+    bool final_report_acked = 7;
 }
 message GatewayMgmtRevocationBatch {
     string issuer = 1;

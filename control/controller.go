@@ -68,6 +68,8 @@ type Controller struct {
 	ondemandEffectivePrev map[string]bool
 	memberCapsByNet       map[string]map[string][]string
 	memberCheckinByNet    map[string]map[string]int64
+
+	legacyAudit *legacyAuditManager
 }
 
 type GatewayNodeInfo struct {
@@ -190,6 +192,7 @@ var supportedHandshakeCapabilities = map[string]struct{}{
 	ManifestAuthorityCapability:    {},
 	OfflineColdStartCapability:     {},
 	PeerHandshakeNoiseXXCapability: {},
+	NoiseOnlyPeerCryptoCapability:  {},
 	HRWRendezvousCapability:        {},
 	PeerPunchCoordCapability:       {},
 	PeerManifestSyncCapability:     {},
@@ -263,6 +266,7 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		ondemandEffectivePrev:    make(map[string]bool),
 		memberCapsByNet:          make(map[string]map[string][]string),
 		memberCheckinByNet:       make(map[string]map[string]int64),
+		legacyAudit:              newLegacyAuditManager(),
 	}
 	if pgStore != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
@@ -274,6 +278,7 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		ctrl.WarmupNetworkOnDemandPolicies(ctx)
 		cancel()
 	}
+	ctrl.initLegacyAudit()
 	return ctrl, nil
 }
 
@@ -428,6 +433,7 @@ func (c *Controller) PgStore() *store.Store {
 }
 
 func (c *Controller) Stop() {
+	c.closeLegacyAudit()
 	c.nc.VirtualNetwork.Stop()
 	c.nc.IPSessions.Stop()
 	c.nc.CipherSessions.Stop()

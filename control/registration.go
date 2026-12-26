@@ -16,6 +16,7 @@ import (
 
 	log "github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
+	"sdl-control/control/store"
 	"sdl-control/protocol"
 	"sdl-control/protocol/pb"
 	"sdl-control/util"
@@ -50,7 +51,8 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet) (*protoco
 			return capability == ManifestShadowCapability ||
 				capability == ManifestAuthorityCapability ||
 				capability == OfflineColdStartCapability ||
-				capability == PeerHandshakeNoiseXXCapability
+				capability == PeerHandshakeNoiseXXCapability ||
+				capability == NoiseOnlyPeerCryptoCapability
 		})
 	}
 	if c.authorityKeys == nil || !c.authorityKeys.ticket.ready() {
@@ -113,6 +115,7 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 		return nil, 0, NetworkIdentity{}, err
 	}
 	if len(registration.GetRegistrationSignature()) == 0 && !c.cfg.EffectiveRequireRegistrationProof() {
+		c.RecordLegacyUsage(authGroup, LegacyMetricUnsignedRegistration, store.LegacyDispositionUsed, 1)
 		log.Warnf(
 			"allowing legacy unsigned registration for device=%s group=%s (require_registration_proof=false)",
 			registration.GetDeviceId(),
@@ -324,6 +327,15 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	// OnDemand dynamic eligibility (auto-downgrading + waking Dormant peers
 	// if a legacy/downgraded client joined).
 	c.RecordClientRegistrationCapabilities(networkIdentity.Key(), registration.GetDeviceId(), negotiatedCapabilities, time.Now())
+	if !registrationResp.ManifestAuthorityEnabled {
+		c.RecordLegacyUsage(networkIdentity.Key(), LegacyMetricShadowOnlyRegistration, store.LegacyDispositionUsed, 1)
+	}
+	for _, item := range registrationResp.DeviceInfoList {
+		if len(item.GetOnlineKxPub()) > 0 {
+			c.RecordLegacyUsage(networkIdentity.Key(), LegacyMetricDynamicKxServed, store.LegacyDispositionObserved, 1)
+			break
+		}
+	}
 	effectiveOnDemand, odPolicy, _ := c.ReconcileOnDemandEligibilityOnRegistration(networkIdentity.Key())
 	registrationResp.OndemandControlEffective = effectiveOnDemand
 	registrationResp.SyncPolicyEpoch = odPolicy.SyncPolicyEpoch

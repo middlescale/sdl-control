@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"sdl-control/control/store"
 	"sdl-control/protocol"
 	"sdl-control/protocol/pb"
 	"sdl-control/util"
@@ -308,6 +309,7 @@ func (c *Controller) BuildPunchStartPacketsFromStatusInNetwork(request *protocol
 					RouteNetworkKey: key,
 				},
 			)
+			c.RecordLegacyUsage(key, LegacyMetricPunchStartEmitted, store.LegacyDispositionUsed, 1)
 			// A targeted recovery has found its one intended peer. Legacy manual
 			// reports omit the target, so retain their fan-out behavior instead.
 			if recoveryPunchTarget != 0 || !manualTrigger {

@@ -25,6 +25,9 @@ const (
 	PeerHandshakeNoiseXXCapability = "peer_handshake_noise_xx_v1"
 	GatewayOfflineAuthCapability   = "gateway_offline_auth_v1"
 
+	// Phase 5 P5-01 capabilities.
+	NoiseOnlyPeerCryptoCapability = "noise_only_peer_crypto_v1"
+
 	// Strictly separated Ed25519 signature algorithms and domain prefixes.
 	GatewayTicketV2Algorithm    = "ed25519-gateway-ticket-v1"
 	GatewayTicketV2Domain       = "sdl-gateway-ticket-v1\x00"

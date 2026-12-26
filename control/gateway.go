@@ -84,6 +84,7 @@ func (c *Controller) HandleGatewayReportPacket(packet *protocol.Packet) (*protoc
 		req.GetCapabilities(),
 		normalizedChannels,
 	)
+	c.RecordLegacyUsage("__gateway__:"+strings.TrimSpace(req.GetGatewayId()), LegacyMetricGatewayReportAccepted, store.LegacyDispositionUsed, 1)
 
 	ack := &pb.GatewayReportAck{
 		Ok:           true,
@@ -896,6 +897,9 @@ func (c *Controller) buildGatewayAccessGrantForNode(
 			leaseSecs,
 			graceSecs,
 		)
+		if err == nil {
+			c.RecordLegacyUsage(networkKey, LegacyMetricHMACTicketIssued, store.LegacyDispositionUsed, 1)
+		}
 	}
 	if err != nil {
 		log.Warnf("build gateway ticket failed for %s: %v", node.GatewayID, err)

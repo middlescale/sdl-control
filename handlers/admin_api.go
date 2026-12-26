@@ -489,6 +489,17 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 			}
 		}
 		return adminResponse{OK: true, Authority: status}
+	case "legacy_retirement_audit":
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		report, err := ctrl.GetLegacyRetirementAudit(ctx, control.LegacyRetirementAuditRequest{
+			NetworkKey:  strings.TrimSpace(req.NetworkKey),
+			WindowHours: req.WindowHours,
+		})
+		if err != nil {
+			return adminResponse{OK: false, Error: err.Error()}
+		}
+		return adminResponse{OK: true, Authority: report}
 	default:
 		return adminResponse{OK: false, Error: "unsupported action"}
 	}

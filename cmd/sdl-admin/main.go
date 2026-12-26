@@ -52,6 +52,7 @@ type adminRequest struct {
 	SyncMinIntervalSecs uint32 `json:"sync_min_interval_secs,omitempty"`
 	SyncMaxIntervalSecs uint32 `json:"sync_max_interval_secs,omitempty"`
 	ManifestTTLSeconds  int64  `json:"manifest_ttl_seconds,omitempty"`
+	WindowHours         int    `json:"window_hours,omitempty"`
 }
 
 type adminResponse struct {
@@ -156,6 +157,8 @@ func main() {
 		req = adminRequest{Action: "control_traffic"}
 	case "manifest-shadow", "manifest_shadow":
 		req = parseManifestShadow(args[1:])
+	case "legacy-audit", "legacy_audit":
+		req = parseLegacyAudit(args[1:])
 	case "version":
 		if len(args) != 1 {
 			fatalUsage()
@@ -211,7 +214,9 @@ func writeResponse(stdout, stderr io.Writer, action string, resp adminResponse) 
 	case "manifest_shadow_status", "manifest_shadow_provision", "manifest_shadow_retire",
 		"manifest_shadow_publish", "manifest_shadow_record_binding", "manifest_shadow_set_enabled",
 		"manifest_authority_set", "manifest_rebind_vip", "gateway_revocation_status", "revocation_retention_set",
-		"network_punch_policy_get", "network_punch_policy_set":
+		"network_punch_policy_get", "network_punch_policy_set",
+		"network_ondemand_policy_get", "network_ondemand_policy_set",
+		"legacy_retirement_audit":
 		return writeJSON(stdout, resp)
 	case "version":
 		fmt.Fprintln(stdout, valueOrDash(resp.Version))
@@ -512,6 +517,26 @@ func parseDeviceExtendExpiry(args []string) adminRequest {
 		DeviceID:   strings.TrimSpace(deviceID),
 		All:        all,
 		TTLSeconds: ttlSeconds,
+	}
+}
+
+func parseLegacyAudit(args []string) adminRequest {
+	fs := flag.NewFlagSet("legacy-audit", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	var networkKey string
+	var windowHours int
+	fs.StringVar(&networkKey, "network", "", "optional network key for single-network pilot audit")
+	fs.IntVar(&windowHours, "window-hours", 0, "optional diagnostic query window in hours (never shortens formal release gates)")
+	if err := fs.Parse(args); err != nil {
+		fatalUsage()
+	}
+	if fs.NArg() != 0 {
+		fatalUsage()
+	}
+	return adminRequest{
+		Action:      "legacy_retirement_audit",
+		NetworkKey:  strings.TrimSpace(networkKey),
+		WindowHours: windowHours,
 	}
 }
 
