@@ -56,14 +56,8 @@ func (c *Controller) WarmupNetworkOnDemandPolicies(ctx context.Context) {
 		log.Warnf("warmup network ondemand policies failed: %v", err)
 		return
 	}
-	c.ondemandPolicyMu.Lock()
-	defer c.ondemandPolicyMu.Unlock()
-	if c.ondemandPolicies == nil {
-		c.ondemandPolicies = make(map[string]store.NetworkOnDemandPolicy, len(policies))
-	}
 	for _, p := range policies {
-		normalizeOnDemandPolicyDefaults(&p)
-		c.ondemandPolicies[strings.TrimSpace(p.NetworkKey)] = p
+		c.cacheNetworkOnDemandPolicy(p)
 	}
 }
 
@@ -105,12 +99,7 @@ func (c *Controller) GetNetworkOnDemandPolicy(networkKey string) store.NetworkOn
 			cancel()
 			if err == nil {
 				normalizeOnDemandPolicyDefaults(&p)
-				c.ondemandPolicyMu.Lock()
-				if c.ondemandPolicies == nil {
-					c.ondemandPolicies = make(map[string]store.NetworkOnDemandPolicy)
-				}
-				c.ondemandPolicies[networkKey] = p
-				c.ondemandPolicyMu.Unlock()
+				c.cacheNetworkOnDemandPolicy(p)
 				return p
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
@@ -182,12 +171,7 @@ func (c *Controller) SetNetworkOnDemandControl(
 		}
 		normalizeOnDemandPolicyDefaults(&p)
 		updated = p
-		c.ondemandPolicyMu.Lock()
-		if c.ondemandPolicies == nil {
-			c.ondemandPolicies = make(map[string]store.NetworkOnDemandPolicy)
-		}
-		c.ondemandPolicies[networkKey] = p
-		c.ondemandPolicyMu.Unlock()
+		c.cacheNetworkOnDemandPolicy(p)
 	} else {
 		c.ondemandPolicyMu.Lock()
 		if c.ondemandPolicies == nil {
@@ -431,12 +415,7 @@ func (c *Controller) bumpSyncPolicyEpochAndCache(networkKey string) store.Networ
 			cancel()
 			if err == nil {
 				normalizeOnDemandPolicyDefaults(&p)
-				c.ondemandPolicyMu.Lock()
-				if c.ondemandPolicies == nil {
-					c.ondemandPolicies = make(map[string]store.NetworkOnDemandPolicy)
-				}
-				c.ondemandPolicies[networkKey] = p
-				c.ondemandPolicyMu.Unlock()
+				c.cacheNetworkOnDemandPolicy(p)
 				return p
 			}
 			log.Warnf("bump sync_policy_epoch failed network=%s err=%v", networkKey, err)

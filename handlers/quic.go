@@ -209,6 +209,24 @@ func (h *streamHub) unregisterStaleRoute(networkKey string, virtualIP uint32, ta
 	h.unregisterLocked(routeKey(networkKey, virtualIP), target)
 }
 
+func (h *streamHub) closeRoute(networkKey string, virtualIP uint32) {
+	if h == nil || virtualIP == 0 {
+		return
+	}
+	key := routeKey(networkKey, virtualIP)
+	h.mu.Lock()
+	target, ok := h.byRoute[key]
+	if ok {
+		h.unregisterLocked(key, target)
+	}
+	h.mu.Unlock()
+	if target != nil {
+		if closeErr := target.close(); closeErr != nil && !isExpectedSessionReadClose(closeErr) {
+			log.Debugf("close evicted session %s failed: %v", target.remoteAddr, closeErr)
+		}
+	}
+}
+
 func (h *streamHub) unregisterLocked(key string, target *sessionStream) {
 	current, ok := h.byRoute[key]
 	if !ok || current != target {

@@ -500,6 +500,45 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 			return adminResponse{OK: false, Error: err.Error()}
 		}
 		return adminResponse{OK: true, Authority: report}
+	case "network_retirement_mode_get":
+		networkKey := strings.TrimSpace(req.NetworkKey)
+		if networkKey == "" {
+			return adminResponse{OK: false, Error: "network_key is required"}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		status, err := ctrl.GetNetworkRetirementModeStatus(ctx, networkKey)
+		if err != nil {
+			return adminResponse{OK: false, Error: err.Error()}
+		}
+		return adminResponse{OK: true, Authority: status}
+	case "network_retirement_mode_set":
+		networkKey := strings.TrimSpace(req.NetworkKey)
+		if networkKey == "" || strings.TrimSpace(req.RetirementMode) == "" {
+			return adminResponse{OK: false, Error: "network_key and retirement_mode are required"}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		status, evictedSessions, err := ctrl.SetNetworkRetirementMode(ctx, networkKey, req.RetirementMode, req.EvictNonCompliant)
+		for _, sess := range evictedSessions {
+			quicStreams.closeRoute(sess.NetworkKey, sess.VirtualIP)
+		}
+		if err != nil {
+			return adminResponse{OK: false, Error: err.Error(), Authority: status}
+		}
+		if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForNetwork(networkKey); pushErr != nil {
+			log.Errorf("BuildPushDeviceListPacketsForNetwork error: %v", pushErr)
+		} else {
+			for _, push := range pushPackets {
+				if push == nil || push.DstIP == nil {
+					continue
+				}
+				if err := quicStreams.writeToRoute(push.RouteNetworkKey, util.IpToUint32(push.DstIP), push.Marshal()); err != nil {
+					log.Warnf("PushDeviceList dispatch failed: %s err=%v", push.DstIP, err)
+				}
+			}
+		}
+		return adminResponse{OK: true, Authority: status}
 	default:
 		return adminResponse{OK: false, Error: "unsupported action"}
 	}

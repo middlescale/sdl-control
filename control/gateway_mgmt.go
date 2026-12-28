@@ -505,6 +505,15 @@ func (c *Controller) HandleGatewayMgmtAuthPacket(
 	if req.GetAuthUnixMs() <= 0 || absDuration(now.Sub(time.UnixMilli(req.GetAuthUnixMs()))) > gatewayMgmtAuthFreshnessWindow {
 		return nil, nil, errors.New("gateway mgmt auth timestamp outside freshness window")
 	}
+	if c.isLegacyRejectionRateLimited(LegacyMetricCapabilityRejected, nil, pending.gatewayID) {
+		// Pre-auth short-circuit: avoid unbounded audit keys for unverified gateway_id.
+		c.recordAndCheckLegacyRejection(legacyAuditUnknownGatewayKey, LegacyMetricCapabilityRejected, nil, pending.gatewayID, "rate_limited")
+		return c.buildGatewayMgmtWelcomePacket(pkt, &pb.GatewayMgmtWelcome{
+			Ok:        false,
+			Reason:    "gateway_upgrade_required: rate limited repeated rejected auth attempts",
+			GatewayId: pending.gatewayID,
+		}), nil, nil
+	}
 
 	proof := &pb.GatewayMgmtAuthProof{
 		GatewayId:      pending.gatewayID,
@@ -534,6 +543,18 @@ func (c *Controller) HandleGatewayMgmtAuthPacket(
 		}), nil, nil
 	}
 
+	if c.RequireModernGatewayCapabilitiesEnabled() {
+		if missing := missingGatewayCapabilitiesForChannel(pending.capabilities, pending.channel); len(missing) > 0 {
+			rejectReason := fmt.Sprintf("gateway_upgrade_required: missing capabilities [%s]", strings.Join(missing, ", "))
+			c.recordAndCheckLegacyRejection("__gateway__:"+pending.gatewayID, LegacyMetricCapabilityRejected, nil, pending.gatewayID, rejectReason)
+			return c.buildGatewayMgmtWelcomePacket(pkt, &pb.GatewayMgmtWelcome{
+				Ok:        false,
+				Reason:    rejectReason,
+				GatewayId: pending.gatewayID,
+			}), nil, nil
+		}
+	}
+
 	issuer := c.effectiveAuthorityIssuer()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -543,6 +564,7 @@ func (c *Controller) HandleGatewayMgmtAuthPacket(
 		log.Warnf("gateway mgmt auth signing failed gateway=%s err=%v", pending.gatewayID, err)
 	}
 
+	c.clearLegacyRejectionLimit(LegacyMetricCapabilityRejected, nil, pending.gatewayID)
 	// Register gateway node alive with its verified long-term pubkey and auth_seq.
 	c.RegisterGatewayNodeWithIdentity(
 		pending.gatewayID,

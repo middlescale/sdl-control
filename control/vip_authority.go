@@ -186,6 +186,23 @@ func (c *Controller) SetNetworkAuthorityMode(ctx context.Context, networkKey str
 	if networkKey == "" {
 		return store.NetworkAuthorityState{}, errors.New("network_key is required")
 	}
+	if !authorityEnabled || legacyTicketsAllowed {
+		gateMu := c.retirementGateLock(networkKey)
+		gateMu.Lock()
+		defer gateMu.Unlock()
+		curMode, modeErr := c.ResolveNetworkRetirementMode(ctx, networkKey)
+		if modeErr != nil {
+			return store.NetworkAuthorityState{}, fmt.Errorf("verify network retirement_mode failed: %w", modeErr)
+		}
+		if curMode == store.RetirementModeRequireModern || curMode == store.RetirementModeModernOnly {
+			if !authorityEnabled {
+				return store.NetworkAuthorityState{}, fmt.Errorf("cannot disable authority_enabled while retirement_mode=%s", curMode)
+			}
+			if legacyTicketsAllowed {
+				return store.NetworkAuthorityState{}, fmt.Errorf("cannot re-enable legacy_tickets_allowed while retirement_mode=%s", curMode)
+			}
+		}
+	}
 	if authorityEnabled {
 		if c.authorityKeys == nil || !c.authorityKeys.ticket.ready() || !c.authorityKeys.gwAuth.ready() || !c.authorityKeys.revocation.ready() {
 			return store.NetworkAuthorityState{}, errors.New("phase 1b authority signing keys (ticket, gw_auth, revocation) must all be configured")

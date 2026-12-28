@@ -69,6 +69,14 @@ type Controller struct {
 	memberCapsByNet       map[string]map[string][]string
 	memberCheckinByNet    map[string]map[string]int64
 
+	retirementModeMu               sync.RWMutex
+	retirementModes                map[string]store.NetworkRetirementState
+	retiredRetirementInstances     map[string]struct{}
+	retirementGateMapMu            sync.Mutex
+	retirementGateLocks            map[string]*sync.RWMutex
+	beforeRetirementModeUpdateHook func()
+	legacyRejects                  *legacyRejectLimiter
+
 	legacyAudit *legacyAuditManager
 }
 
@@ -266,6 +274,10 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		ondemandEffectivePrev:    make(map[string]bool),
 		memberCapsByNet:          make(map[string]map[string][]string),
 		memberCheckinByNet:       make(map[string]map[string]int64),
+		retirementModes:            make(map[string]store.NetworkRetirementState),
+		retiredRetirementInstances: make(map[string]struct{}),
+		retirementGateLocks:        make(map[string]*sync.RWMutex),
+		legacyRejects:              newLegacyRejectLimiter(),
 		legacyAudit:              newLegacyAuditManager(),
 	}
 	if pgStore != nil {
@@ -276,6 +288,7 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		}
 		ctrl.WarmupNetworkPunchPolicies(ctx)
 		ctrl.WarmupNetworkOnDemandPolicies(ctx)
+		ctrl.WarmupNetworkRetirementModes(ctx)
 		cancel()
 	}
 	ctrl.initLegacyAudit()
@@ -581,6 +594,10 @@ func (c *Controller) resolveDNSServiceIP(group string) string {
 }
 
 func buildDeviceInfoList(clients map[uint32]ClientInfo, selfIP uint32) []*pb.DeviceInfo {
+	return buildDeviceInfoListWithOptions(clients, selfIP, false)
+}
+
+func buildDeviceInfoListWithOptions(clients map[uint32]ClientInfo, selfIP uint32, omitOnlineKxPub bool) []*pb.DeviceInfo {
 	self, ok := clients[selfIP]
 	if !ok {
 		return nil
@@ -594,12 +611,16 @@ func buildDeviceInfoList(clients map[uint32]ClientInfo, selfIP uint32) []*pb.Dev
 		if clientNetworkScope(info, "") != selfScope {
 			continue
 		}
+		var onlineKxPub []byte
+		if !omitOnlineKxPub {
+			onlineKxPub = append([]byte(nil), info.OnlineKxPub...)
+		}
 		item := &pb.DeviceInfo{
 			Name:                 info.Name,
 			VirtualIp:            ip,
 			DeviceId:             info.DeviceId,
 			DevicePubKey:         append([]byte(nil), info.DevicePubKey...),
-			OnlineKxPub:          append([]byte(nil), info.OnlineKxPub...),
+			OnlineKxPub:          onlineKxPub,
 			PreferredChannelMode: info.PreferredChannelMode,
 			ExitNodeAdvertised:   clientExitNodeAdvertised(info),
 		}

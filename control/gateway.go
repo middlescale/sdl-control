@@ -33,6 +33,18 @@ func (c *Controller) HandleGatewayReportPacket(packet *protocol.Packet) (*protoc
 	if strings.TrimSpace(req.GetGatewayId()) == "" {
 		return nil, fmt.Errorf("gateway_id is required")
 	}
+	if c.RetireLegacyGatewayReportEnabled() {
+		gwID := strings.TrimSpace(req.GetGatewayId())
+		// Unauthenticated request: NEVER place attacker-controlled gateway_id into
+		// legacyAudit.pending / Postgres audit keys; aggregate under fixed unknown key.
+		c.recordAndCheckLegacyRejection(legacyAuditUnknownGatewayKey, LegacyMetricGatewayReportRejected, nil, legacyAuditUnknownGatewayKey, "legacy_gateway_report_retired")
+		return c.buildGatewayReportAck(packet, &pb.GatewayReportAck{
+			Ok:           false,
+			Reason:       "legacy_gateway_report_retired: upgrade gateway to gateway_mgmt_stream_v1",
+			GatewayId:    gwID,
+			ExpireUnixMs: time.Now().Add(2 * time.Minute).UnixMilli(),
+		})
+	}
 	if req.GetGatewayChannel() == nil {
 		return nil, fmt.Errorf("gateway_channel is required")
 	}
@@ -883,22 +895,26 @@ func (c *Controller) buildGatewayAccessGrantForNode(
 		}
 		ticket, err = SignGatewayTicketV2(c.authorityKeys.ticket.keyID, c.authorityKeys.ticket.privateKey, claims)
 	} else {
-		ticket, err = newGatewayTicket(
-			c.cfg.GatewayTicketSecret,
-			networkKey,
-			deviceID,
-			virtualIP,
-			util.IpToUint32(gateway),
-			sessionID,
-			policyRev,
-			[]string{node.GatewayID},
-			"",
-			expireUnixMs,
-			leaseSecs,
-			graceSecs,
-		)
-		if err == nil {
-			c.RecordLegacyUsage(networkKey, LegacyMetricHMACTicketIssued, store.LegacyDispositionUsed, 1)
+		if strings.TrimSpace(c.cfg.GatewayTicketSecret) == "" {
+			err = errors.New("legacy hmac gateway ticket disabled: gateway_ticket_secret is empty")
+		} else {
+			ticket, err = newGatewayTicket(
+				c.cfg.GatewayTicketSecret,
+				networkKey,
+				deviceID,
+				virtualIP,
+				util.IpToUint32(gateway),
+				sessionID,
+				policyRev,
+				[]string{node.GatewayID},
+				"",
+				expireUnixMs,
+				leaseSecs,
+				graceSecs,
+			)
+			if err == nil {
+				c.RecordLegacyUsage(networkKey, LegacyMetricHMACTicketIssued, store.LegacyDispositionUsed, 1)
+			}
 		}
 	}
 	if err != nil {

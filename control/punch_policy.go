@@ -42,16 +42,8 @@ func (c *Controller) WarmupNetworkPunchPolicies(ctx context.Context) {
 		log.Warnf("warmup network punch policies failed: %v", err)
 		return
 	}
-	c.punchPolicyMu.Lock()
-	defer c.punchPolicyMu.Unlock()
-	if c.punchPolicies == nil {
-		c.punchPolicies = make(map[string]store.NetworkPunchPolicy, len(policies))
-	}
 	for _, p := range policies {
-		if p.PunchPolicyEpoch == 0 {
-			p.PunchPolicyEpoch = 1
-		}
-		c.punchPolicies[strings.TrimSpace(p.NetworkKey)] = p
+		c.cacheNetworkPunchPolicy(p)
 	}
 }
 
@@ -79,12 +71,7 @@ func (c *Controller) GetNetworkPunchPolicy(networkKey string) store.NetworkPunch
 				if p.PunchPolicyEpoch == 0 {
 					p.PunchPolicyEpoch = 1
 				}
-				c.punchPolicyMu.Lock()
-				if c.punchPolicies == nil {
-					c.punchPolicies = make(map[string]store.NetworkPunchPolicy)
-				}
-				c.punchPolicies[networkKey] = p
-				c.punchPolicyMu.Unlock()
+				c.cacheNetworkPunchPolicy(p)
 				return p
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
@@ -100,6 +87,18 @@ func (c *Controller) SetNetworkAutonomousPunch(ctx context.Context, networkKey s
 	if networkKey == "" {
 		return store.NetworkPunchPolicy{}, errors.New("network_key is required")
 	}
+	if !enabled {
+		gateMu := c.retirementGateLock(networkKey)
+		gateMu.Lock()
+		defer gateMu.Unlock()
+		curMode, modeErr := c.ResolveNetworkRetirementMode(ctx, networkKey)
+		if modeErr != nil {
+			return store.NetworkPunchPolicy{}, fmt.Errorf("verify network retirement_mode failed: %w", modeErr)
+		}
+		if curMode == store.RetirementModeRequireModern || curMode == store.RetirementModeModernOnly {
+			return store.NetworkPunchPolicy{}, fmt.Errorf("cannot disable autonomous_punch_enabled while retirement_mode=%s (roll back retirement_mode to compatible first)", curMode)
+		}
+	}
 	if c.pgStore != nil {
 		issuer := c.effectiveAuthorityIssuer()
 		if issuer == "" {
@@ -112,22 +111,12 @@ func (c *Controller) SetNetworkAutonomousPunch(ctx context.Context, networkKey s
 		if p.PunchPolicyEpoch == 0 {
 			p.PunchPolicyEpoch = 1
 		}
-		c.punchPolicyMu.Lock()
-		if c.punchPolicies == nil {
-			c.punchPolicies = make(map[string]store.NetworkPunchPolicy)
-		}
-		c.punchPolicies[networkKey] = p
-		c.punchPolicyMu.Unlock()
+		c.cacheNetworkPunchPolicy(p)
 		// Sync ondemand cache (SetNetworkAutonomousPunch also bumped sync_policy_epoch in DB)
 		// and wake Dormant clients via Gateway hint.
 		if odPolicy, odErr := c.pgStore.GetNetworkOnDemandPolicy(ctx, issuer, networkKey); odErr == nil {
 			normalizeOnDemandPolicyDefaults(&odPolicy)
-			c.ondemandPolicyMu.Lock()
-			if c.ondemandPolicies == nil {
-				c.ondemandPolicies = make(map[string]store.NetworkOnDemandPolicy)
-			}
-			c.ondemandPolicies[networkKey] = odPolicy
-			c.ondemandPolicyMu.Unlock()
+			c.cacheNetworkOnDemandPolicy(odPolicy)
 			c.PushPolicyWakeupHintToConnectedGateways(networkKey, odPolicy)
 		}
 		return p, nil
@@ -229,7 +218,11 @@ func (c *Controller) BuildPushDeviceListPacketsForNetwork(networkKey string) ([]
 			}
 			targetNetworkKey := clientNetworkKey(targetClient, network.Group)
 			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
-			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
+			deviceInfoList := buildDeviceInfoListWithOptions(
+				network.Clients,
+				targetIP,
+				c.GetNetworkRetirementMode(targetNetworkKey) == store.RetirementModeModernOnly,
+			)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 			policy := c.GetNetworkPunchPolicy(targetNetworkKey)
 			annotateDeviceInfoListPunchCoordinator(policy, targetClient, network.Clients, deviceInfoList)

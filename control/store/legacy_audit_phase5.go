@@ -44,6 +44,8 @@ type LegacyGlobalGateState struct {
 	UpdatedAt              time.Time  `json:"updated_at"`
 }
 
+var ErrRetirementModeConflict = errors.New("retirement_mode transition conflict: network state changed concurrently; retry")
+
 type NetworkRetirementState struct {
 	Issuer                 string    `json:"issuer"`
 	NetworkInstanceID      string    `json:"network_instance_id"`
@@ -55,6 +57,7 @@ type NetworkRetirementState struct {
 	RetirementMode         string    `json:"retirement_mode"`
 	RetirementModeChanged  time.Time `json:"retirement_mode_changed_at"`
 	CreatedInModernOnly    bool      `json:"created_in_modern_only"`
+	SyncPolicyEpoch        uint64    `json:"sync_policy_epoch,omitempty"`
 }
 
 type ActiveMemberCapabilityRow struct {
@@ -459,7 +462,8 @@ func (s *Store) ListNetworkRetirementStates(ctx context.Context, issuer string) 
 		SELECT issuer, network_instance_id::text, network_key,
 		       authority_enabled, legacy_tickets_allowed,
 		       autonomous_punch_enabled, ondemand_control_enabled,
-		       retirement_mode, retirement_mode_changed_at, created_in_modern_only
+		       retirement_mode, retirement_mode_changed_at, created_in_modern_only,
+		       sync_policy_epoch
 		FROM um_network_instances
 		WHERE issuer = $1 AND retired_at IS NULL
 		ORDER BY network_key ASC
@@ -476,6 +480,7 @@ func (s *Store) ListNetworkRetirementStates(ctx context.Context, issuer string) 
 			&r.AuthorityEnabled, &r.LegacyTicketsAllowed,
 			&r.AutonomousPunchEnabled, &r.OnDemandControlEnabled,
 			&r.RetirementMode, &r.RetirementModeChanged, &r.CreatedInModernOnly,
+			&r.SyncPolicyEpoch,
 		); err != nil {
 			return nil, err
 		}
@@ -678,4 +683,84 @@ func (s *Store) ListLegacyUsageBuckets(
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) GetNetworkRetirementState(ctx context.Context, issuer, networkKey string) (NetworkRetirementState, error) {
+	var r NetworkRetirementState
+	err := s.db.QueryRowContext(ctx, `
+		SELECT issuer, network_instance_id::text, network_key,
+		       authority_enabled, legacy_tickets_allowed, autonomous_punch_enabled,
+		       ondemand_control_enabled, retirement_mode, retirement_mode_changed_at,
+		       created_in_modern_only, sync_policy_epoch
+		FROM um_network_instances
+		WHERE issuer = $1 AND network_key = $2 AND retired_at IS NULL
+	`, issuer, strings.TrimSpace(networkKey)).Scan(
+		&r.Issuer, &r.NetworkInstanceID, &r.NetworkKey,
+		&r.AuthorityEnabled, &r.LegacyTicketsAllowed, &r.AutonomousPunchEnabled,
+		&r.OnDemandControlEnabled, &r.RetirementMode, &r.RetirementModeChanged,
+		&r.CreatedInModernOnly, &r.SyncPolicyEpoch,
+	)
+	if err != nil {
+		return r, err
+	}
+	r.RetirementModeChanged = r.RetirementModeChanged.UTC()
+	return r, nil
+}
+
+// SetNetworkRetirementMode atomically transitions a provisioned network's
+// retirement_mode using optimistic CAS on (network_instance_id, retirement_mode,
+// sync_policy_epoch) and current prerequisite columns, records
+// retirement_mode_changed_at, bumps sync_policy_epoch, and resets
+// created_in_modern_only = FALSE whenever rolling back out of modern_only so
+// any subsequent re-entry restarts the independent observation window from scratch.
+func (s *Store) SetNetworkRetirementMode(
+	ctx context.Context,
+	issuer, networkKey, expectedInstanceID, expectedMode string,
+	expectedSyncPolicyEpoch uint64,
+	nextMode string,
+	now time.Time,
+) (NetworkRetirementState, uint64, error) {
+	var r NetworkRetirementState
+	var syncEpoch uint64
+	now = now.UTC()
+	requirePrereqs := nextMode == RetirementModeRequireModern || nextMode == RetirementModeModernOnly
+	err := s.db.QueryRowContext(ctx, `
+		UPDATE um_network_instances
+		SET retirement_mode = $6,
+		    retirement_mode_changed_at = $7,
+		    sync_policy_epoch = sync_policy_epoch + 1,
+		    created_in_modern_only = CASE
+		        WHEN $6 <> 'modern_only' THEN FALSE
+		        ELSE created_in_modern_only
+		    END
+		WHERE issuer = $1
+		  AND network_key = $2
+		  AND network_instance_id = $3
+		  AND retired_at IS NULL
+		  AND retirement_mode = $4
+		  AND sync_policy_epoch = $5
+		  AND (
+		      NOT $8::boolean
+		      OR (authority_enabled = TRUE AND legacy_tickets_allowed = FALSE AND autonomous_punch_enabled = TRUE)
+		  )
+		RETURNING issuer, network_instance_id::text, network_key,
+		          authority_enabled, legacy_tickets_allowed, autonomous_punch_enabled,
+		          ondemand_control_enabled, retirement_mode, retirement_mode_changed_at,
+		          created_in_modern_only, sync_policy_epoch
+	`, issuer, strings.TrimSpace(networkKey), strings.TrimSpace(expectedInstanceID),
+		expectedMode, expectedSyncPolicyEpoch, nextMode, now, requirePrereqs).Scan(
+		&r.Issuer, &r.NetworkInstanceID, &r.NetworkKey,
+		&r.AuthorityEnabled, &r.LegacyTicketsAllowed, &r.AutonomousPunchEnabled,
+		&r.OnDemandControlEnabled, &r.RetirementMode, &r.RetirementModeChanged,
+		&r.CreatedInModernOnly, &syncEpoch,
+	)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return r, 0, ErrRetirementModeConflict
+		}
+		return r, 0, err
+	}
+	r.SyncPolicyEpoch = syncEpoch
+	r.RetirementModeChanged = r.RetirementModeChanged.UTC()
+	return r, syncEpoch, nil
 }

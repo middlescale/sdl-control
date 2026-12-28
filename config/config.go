@@ -90,8 +90,9 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.DefaultGatewayID) == "" {
 		c.DefaultGatewayID = defaultGatewayID
 	}
-	if strings.TrimSpace(c.GatewayTicketSecret) == "" {
-		return errors.New("gateway_ticket_secret 不能为空")
+	if strings.TrimSpace(c.GatewayTicketSecret) == "" &&
+		strings.TrimSpace(os.Getenv("SDL_GATEWAY_TICKET_PRIVATE_KEY")) == "" {
+		return errors.New("gateway_ticket_secret 不能为空（或配置 SDL_GATEWAY_TICKET_PRIVATE_KEY 使用 Ed25519 票据）")
 	}
 	if strings.TrimSpace(c.DNSServiceAddr) == "" {
 		c.DNSServiceAddr = "127.0.0.1:53"

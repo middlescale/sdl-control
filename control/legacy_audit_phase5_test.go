@@ -957,6 +957,11 @@ func TestPhase5P501UDPGatewayChannelKindAuditNormalizedEndpointPostgres(t *testi
 		UdpKeyId:     "udp-k1",
 	}
 	udpCapsNoObserved := append(append([]string(nil), baseGwCaps...), capabilityGatewayUDPV2)
+	// Connect legacy UDP gateway BEFORE the global gateway strict gate
+	// (SDL_RETIRE_LEGACY_GATEWAY_REPORT) rejects new unupgraded gateways,
+	// then re-enable the gate so audit verifies detection of already-connected
+	// unupgraded UDP gateways whose endpoint was normalized without udp://.
+	t.Setenv("SDL_RETIRE_LEGACY_GATEWAY_REPORT", "false")
 	udpSt1 := connectRealGateway(
 		"stream-udp-1",
 		"gw-udp-1",
@@ -967,6 +972,7 @@ func TestPhase5P501UDPGatewayChannelKindAuditNormalizedEndpointPostgres(t *testi
 		"bbbb2222-2222-4222-8222-222222222222",
 	)
 	defer udpSt1.Session.close()
+	t.Setenv("SDL_RETIRE_LEGACY_GATEWAY_REPORT", "true")
 
 	udpRec, err := dbStore.GetGatewayAuthorization(ctx, issuer, "gw-udp-1")
 	if err != nil {

@@ -44,18 +44,52 @@ func (s *Store) ActiveNetworkInstanceID(ctx context.Context, issuer, networkKey 
 	return id, err
 }
 
+// NetworkInstanceInitPolicy controls how a brand-new network instance row is
+// atomically initialized on first INSERT (distinct from stock migration).
+type NetworkInstanceInitPolicy struct {
+	ModernOnly bool
+}
+
 // CreateNetworkInstance is for explicit provisioning, not registration.
 // Repeating a request must reuse its instance UUID. Using a new UUID for an
 // already active name fails; a retired UUID cannot be provisioned again.
 func (s *Store) CreateNetworkInstance(ctx context.Context, issuer, instanceID, networkKey string) error {
-	result, err := s.db.ExecContext(ctx, `
-		INSERT INTO um_network_instances (issuer, network_instance_id, network_key)
-		VALUES ($1, $2, $3)
-		ON CONFLICT (issuer, network_instance_id) DO UPDATE
-		SET network_key = um_network_instances.network_key
-		WHERE um_network_instances.network_key = EXCLUDED.network_key
-		  AND um_network_instances.retired_at IS NULL
-	`, issuer, instanceID, networkKey)
+	return s.CreateNetworkInstanceWithPolicy(ctx, issuer, instanceID, networkKey, NetworkInstanceInitPolicy{})
+}
+
+func (s *Store) CreateNetworkInstanceWithPolicy(
+	ctx context.Context,
+	issuer, instanceID, networkKey string,
+	policy NetworkInstanceInitPolicy,
+) error {
+	var (
+		result sql.Result
+		err    error
+	)
+	if policy.ModernOnly {
+		result, err = s.db.ExecContext(ctx, `
+			INSERT INTO um_network_instances (
+				issuer, network_instance_id, network_key,
+				authority_enabled, authority_enabled_at,
+				legacy_tickets_allowed, autonomous_punch_enabled,
+				ondemand_control_enabled, retirement_mode,
+				retirement_mode_changed_at, created_in_modern_only
+			) VALUES ($1, $2, $3, TRUE, NOW(), FALSE, TRUE, TRUE, 'modern_only', NOW(), TRUE)
+			ON CONFLICT (issuer, network_instance_id) DO UPDATE
+			SET network_key = um_network_instances.network_key
+			WHERE um_network_instances.network_key = EXCLUDED.network_key
+			  AND um_network_instances.retired_at IS NULL
+		`, issuer, instanceID, networkKey)
+	} else {
+		result, err = s.db.ExecContext(ctx, `
+			INSERT INTO um_network_instances (issuer, network_instance_id, network_key)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (issuer, network_instance_id) DO UPDATE
+			SET network_key = um_network_instances.network_key
+			WHERE um_network_instances.network_key = EXCLUDED.network_key
+			  AND um_network_instances.retired_at IS NULL
+		`, issuer, instanceID, networkKey)
+	}
 	if err != nil {
 		return fmt.Errorf("provision network instance: %w", err)
 	}
@@ -73,14 +107,39 @@ func (s *Store) CreateNetworkInstance(ctx context.Context, issuer, instanceID, n
 // (issuer, networkKey). Concurrent first callers race safely on the active
 // partial unique index and all observe the same committed instance UUID.
 func (s *Store) EnsureNetworkInstance(ctx context.Context, issuer, networkKey, candidateInstanceID string) (string, bool, error) {
+	return s.EnsureNetworkInstanceWithPolicy(ctx, issuer, networkKey, candidateInstanceID, NetworkInstanceInitPolicy{})
+}
+
+func (s *Store) EnsureNetworkInstanceWithPolicy(
+	ctx context.Context,
+	issuer, networkKey, candidateInstanceID string,
+	policy NetworkInstanceInitPolicy,
+) (string, bool, error) {
 	if issuer == "" || networkKey == "" || candidateInstanceID == "" {
 		return "", false, errors.New("issuer, network_key and candidate instance_id are required")
 	}
-	result, err := s.db.ExecContext(ctx, `
-		INSERT INTO um_network_instances (issuer, network_instance_id, network_key)
-		VALUES ($1, $2, $3)
-		ON CONFLICT DO NOTHING
-	`, issuer, candidateInstanceID, networkKey)
+	var (
+		result sql.Result
+		err    error
+	)
+	if policy.ModernOnly {
+		result, err = s.db.ExecContext(ctx, `
+			INSERT INTO um_network_instances (
+				issuer, network_instance_id, network_key,
+				authority_enabled, authority_enabled_at,
+				legacy_tickets_allowed, autonomous_punch_enabled,
+				ondemand_control_enabled, retirement_mode,
+				retirement_mode_changed_at, created_in_modern_only
+			) VALUES ($1, $2, $3, TRUE, NOW(), FALSE, TRUE, TRUE, 'modern_only', NOW(), TRUE)
+			ON CONFLICT DO NOTHING
+		`, issuer, candidateInstanceID, networkKey)
+	} else {
+		result, err = s.db.ExecContext(ctx, `
+			INSERT INTO um_network_instances (issuer, network_instance_id, network_key)
+			VALUES ($1, $2, $3)
+			ON CONFLICT DO NOTHING
+		`, issuer, candidateInstanceID, networkKey)
+	}
 	if err != nil {
 		return "", false, fmt.Errorf("ensure network instance: %w", err)
 	}

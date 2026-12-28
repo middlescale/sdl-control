@@ -53,6 +53,8 @@ type adminRequest struct {
 	SyncMaxIntervalSecs uint32 `json:"sync_max_interval_secs,omitempty"`
 	ManifestTTLSeconds  int64  `json:"manifest_ttl_seconds,omitempty"`
 	WindowHours         int    `json:"window_hours,omitempty"`
+	RetirementMode      string `json:"retirement_mode,omitempty"`
+	EvictNonCompliant   bool   `json:"evict_noncompliant,omitempty"`
 }
 
 type adminResponse struct {
@@ -159,6 +161,10 @@ func main() {
 		req = parseManifestShadow(args[1:])
 	case "legacy-audit", "legacy_audit":
 		req = parseLegacyAudit(args[1:])
+	case "set-retirement-mode", "set_retirement_mode":
+		req = parseSetRetirementMode(args[1:])
+	case "get-retirement-mode", "get_retirement_mode":
+		req = parseGetRetirementMode(args[1:])
 	case "version":
 		if len(args) != 1 {
 			fatalUsage()
@@ -216,7 +222,8 @@ func writeResponse(stdout, stderr io.Writer, action string, resp adminResponse) 
 		"manifest_authority_set", "manifest_rebind_vip", "gateway_revocation_status", "revocation_retention_set",
 		"network_punch_policy_get", "network_punch_policy_set",
 		"network_ondemand_policy_get", "network_ondemand_policy_set",
-		"legacy_retirement_audit":
+		"legacy_retirement_audit",
+		"network_retirement_mode_get", "network_retirement_mode_set":
 		return writeJSON(stdout, resp)
 	case "version":
 		fmt.Fprintln(stdout, valueOrDash(resp.Version))
@@ -537,6 +544,46 @@ func parseLegacyAudit(args []string) adminRequest {
 		Action:      "legacy_retirement_audit",
 		NetworkKey:  strings.TrimSpace(networkKey),
 		WindowHours: windowHours,
+	}
+}
+
+func parseGetRetirementMode(args []string) adminRequest {
+	fs := flag.NewFlagSet("get-retirement-mode", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	var networkKey string
+	fs.StringVar(&networkKey, "network", "", "network key")
+	if err := fs.Parse(args); err != nil {
+		fatalUsage()
+	}
+	if strings.TrimSpace(networkKey) == "" || fs.NArg() != 0 {
+		fatalUsage()
+	}
+	return adminRequest{
+		Action:     "network_retirement_mode_get",
+		NetworkKey: strings.TrimSpace(networkKey),
+	}
+}
+
+func parseSetRetirementMode(args []string) adminRequest {
+	fs := flag.NewFlagSet("set-retirement-mode", flag.ContinueOnError)
+	fs.SetOutput(os.Stderr)
+	var networkKey string
+	var mode string
+	var evictNonCompliant bool
+	fs.StringVar(&networkKey, "network", "", "network key")
+	fs.StringVar(&mode, "mode", "", "target retirement mode (compatible, require_modern, modern_only)")
+	fs.BoolVar(&evictNonCompliant, "evict-noncompliant", false, "revoke and disconnect non-compliant members before entering modern_only")
+	if err := fs.Parse(args); err != nil {
+		fatalUsage()
+	}
+	if strings.TrimSpace(networkKey) == "" || strings.TrimSpace(mode) == "" || fs.NArg() != 0 {
+		fatalUsage()
+	}
+	return adminRequest{
+		Action:            "network_retirement_mode_set",
+		NetworkKey:        strings.TrimSpace(networkKey),
+		RetirementMode:    strings.TrimSpace(mode),
+		EvictNonCompliant: evictNonCompliant,
 	}
 }
 
@@ -949,6 +996,9 @@ func fatalUsage() {
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] version")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] control-traffic")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] manifest-shadow status|provision|retire|publish|record-binding|enable|disable")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] legacy-audit [--network sales.ms.net] [--window-hours 336]")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] get-retirement-mode --network sales.ms.net")
+	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] set-retirement-mode --network sales.ms.net --mode compatible|require_modern|modern_only [--evict-noncompliant]")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] user create --id/-u user1 [--group/-g sales.ms.net]")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] user list [--id/-u 'user-*'] [--name/-n huang]")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] device list --id/-u u-1")

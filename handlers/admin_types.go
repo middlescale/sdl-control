@@ -35,6 +35,8 @@ type adminRequest struct {
 	SyncMaxIntervalSecs  uint32   `json:"sync_max_interval_secs,omitempty"`
 	ManifestTTLSeconds   int64    `json:"manifest_ttl_seconds,omitempty"`
 	WindowHours          int      `json:"window_hours,omitempty"`
+	RetirementMode       string   `json:"retirement_mode,omitempty"`
+	EvictNonCompliant    bool     `json:"evict_noncompliant,omitempty"`
 }
 
 type adminResponse struct {

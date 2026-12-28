@@ -158,6 +158,9 @@ func (c *Controller) BuildPunchStartPacketsFromStatusInNetwork(request *protocol
 	var packets []*protocol.Packet
 	var buildErr error
 	c.nc.forEachVirtualNetworkRead(networkKey, func(key string, network *NetworkInfo) bool {
+		if c.GetNetworkRetirementMode(key) == store.RetirementModeModernOnly {
+			return false
+		}
 		srcClient, ok := network.Clients[srcIP]
 		if !ok || !srcClient.ControlOnline || srcClient.ClientStatus == nil {
 			return true
@@ -379,6 +382,10 @@ func (c *Controller) HandlePunchRequestPacket(request *protocol.Packet) (*protoc
 }
 
 func (c *Controller) HandlePunchRequestPacketInNetwork(request *protocol.Packet, networkKey string) (*protocol.Packet, error) {
+	if nk := strings.TrimSpace(networkKey); nk != "" && c.GetNetworkRetirementMode(nk) == store.RetirementModeModernOnly {
+		c.RecordLegacyUsage(nk, LegacyMetricRetiredPunchPacketDropped, store.LegacyDispositionRejected, 1)
+		return nil, nil
+	}
 	var req pb.PunchRequest
 	if err := proto.Unmarshal(request.Payload, &req); err != nil {
 		return nil, fmt.Errorf("PunchRequest unmarshal error: %v", err)
@@ -399,6 +406,10 @@ func (c *Controller) HandlePunchRequestPacketInNetwork(request *protocol.Packet,
 			}
 			return true
 		})
+	}
+	if resolvedNetworkKey != "" && c.GetNetworkRetirementMode(resolvedNetworkKey) == store.RetirementModeModernOnly {
+		c.RecordLegacyUsage(resolvedNetworkKey, LegacyMetricRetiredPunchPacketDropped, store.LegacyDispositionRejected, 1)
+		return nil, nil
 	}
 	if _, ok := c.nc.FindClientByVirtualIPInNetwork(resolvedNetworkKey, req.GetTarget()); !ok {
 		return nil, fmt.Errorf("punch target %s not registered", util.Uint32ToIP(req.GetTarget()))
@@ -466,6 +477,9 @@ func (c *Controller) BuildPunchStartPacketsInNetwork(request *protocol.Packet, n
 	}
 	if req.GetSessionId() == 0 || req.GetAttempt() == 0 {
 		return nil, fmt.Errorf("invalid punch request, session_id and attempt must be non-zero")
+	}
+	if strings.TrimSpace(networkKey) != "" && c.GetNetworkRetirementMode(networkKey) == store.RetirementModeModernOnly {
+		return nil, nil
 	}
 	sourceClient, ok := c.nc.FindClientByVirtualIPInNetwork(networkKey, sourceIP)
 	if !ok {
@@ -537,6 +551,10 @@ func (c *Controller) BuildPunchStartPacketsInNetwork(request *protocol.Packet, n
 }
 
 func (c *Controller) HandlePunchAckPacket(request *protocol.Packet) error {
+	if strings.TrimSpace(request.RouteNetworkKey) != "" && c.GetNetworkRetirementMode(request.RouteNetworkKey) == store.RetirementModeModernOnly {
+		c.RecordLegacyUsage(request.RouteNetworkKey, LegacyMetricRetiredPunchPacketDropped, store.LegacyDispositionRejected, 1)
+		return nil
+	}
 	var ack pb.PunchAck
 	if err := proto.Unmarshal(request.Payload, &ack); err != nil {
 		return fmt.Errorf("PunchAck unmarshal error: %v", err)
@@ -594,6 +612,10 @@ func (c *Controller) HandlePunchAckPacket(request *protocol.Packet) error {
 }
 
 func (c *Controller) HandlePunchResultPacket(request *protocol.Packet) error {
+	if strings.TrimSpace(request.RouteNetworkKey) != "" && c.GetNetworkRetirementMode(request.RouteNetworkKey) == store.RetirementModeModernOnly {
+		c.RecordLegacyUsage(request.RouteNetworkKey, LegacyMetricRetiredPunchPacketDropped, store.LegacyDispositionRejected, 1)
+		return nil
+	}
 	var result pb.PunchResult
 	if err := proto.Unmarshal(request.Payload, &result); err != nil {
 		return fmt.Errorf("PunchResult unmarshal error: %v", err)

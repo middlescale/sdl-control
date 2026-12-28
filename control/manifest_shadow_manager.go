@@ -584,20 +584,27 @@ func (c *Controller) ProvisionShadowNetworkInstance(ctx context.Context, network
 	mu.Lock()
 	defer mu.Unlock()
 
+	policy := c.newNetworkInitPolicy()
 	if strings.TrimSpace(requestedInstanceID) != "" {
 		if _, err := decodeInstanceUUIDBytes(requestedInstanceID); err != nil {
 			return "", false, err
 		}
-		if err := c.pgStore.CreateNetworkInstance(ctx, issuer, strings.TrimSpace(requestedInstanceID), networkKey); err != nil {
+		if err := c.pgStore.CreateNetworkInstanceWithPolicy(ctx, issuer, strings.TrimSpace(requestedInstanceID), networkKey, policy); err != nil {
 			return "", false, err
 		}
+		c.refreshCachedPoliciesAfterProvision(ctx, networkKey)
 		return strings.TrimSpace(requestedInstanceID), true, nil
 	}
 	candidate, err := newRandomUUIDv4()
 	if err != nil {
 		return "", false, err
 	}
-	return c.pgStore.EnsureNetworkInstance(ctx, issuer, networkKey, candidate)
+	id, created, err := c.pgStore.EnsureNetworkInstanceWithPolicy(ctx, issuer, networkKey, candidate, policy)
+	if err != nil {
+		return "", false, err
+	}
+	c.refreshCachedPoliciesAfterProvision(ctx, networkKey)
+	return id, created, nil
 }
 
 // BackfillShadowNetworkInstances idempotently provisions instances for all
@@ -673,6 +680,7 @@ func (c *Controller) RetireShadowNetworkInstance(ctx context.Context, networkKey
 	if err := c.pgStore.RetireNetworkInstance(ctx, issuer, id); err != nil {
 		return "", err
 	}
+	c.invalidateNetworkRetirementState(networkKey, id)
 	c.manifestShadow.setCachedHint(networkKey, nil)
 	_, _ = c.RecordNetworkRetirementRevocation(ctx, id)
 	return id, nil
