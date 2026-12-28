@@ -103,14 +103,16 @@ const (
 	AppProtoHandshakeRequest            AppProtocol = 5
 	AppProtoHandshakeResponse           AppProtocol = 6
 	AppProtoClientStatusInfo            AppProtocol = 9
-	AppProtoPunchRequest                AppProtocol = 10
-	AppProtoPunchAck                    AppProtocol = 11
-	AppProtoPunchStart                  AppProtocol = 12
-	AppProtoPunchResult                 AppProtocol = 13
+	// Permanently retired protocol numbers (Phase 5 P5-03): NEVER reuse.
+	AppProtoRetiredPunchRequest         AppProtocol = 10
+	AppProtoRetiredPunchAck             AppProtocol = 11
+	AppProtoRetiredPunchStart           AppProtocol = 12
+	AppProtoRetiredPunchResult          AppProtocol = 13
+	AppProtoRetiredPunchCancel          AppProtocol = 14
 	AppProtoDeviceAuthRequest           AppProtocol = 15
 	AppProtoDeviceAuthAck               AppProtocol = 16
-	AppProtoGatewayReportRequest        AppProtocol = 17
-	AppProtoGatewayReportAck            AppProtocol = 18
+	AppProtoRetiredGatewayReportRequest AppProtocol = 17
+	AppProtoRetiredGatewayReportAck     AppProtocol = 18
 	AppProtoGatewayConnectHello         AppProtocol = 19
 	AppProtoGatewayConnectAck           AppProtocol = 20
 	AppProtoRefreshGatewayGrantRequest  AppProtocol = 21
@@ -161,21 +163,23 @@ func AppProtocolFromUint8(val uint8) AppProtocol {
 	case 9:
 		return AppProtoClientStatusInfo
 	case 10:
-		return AppProtoPunchRequest
+		return AppProtoRetiredPunchRequest
 	case 11:
-		return AppProtoPunchAck
+		return AppProtoRetiredPunchAck
 	case 12:
-		return AppProtoPunchStart
+		return AppProtoRetiredPunchStart
 	case 13:
-		return AppProtoPunchResult
+		return AppProtoRetiredPunchResult
+	case 14:
+		return AppProtoRetiredPunchCancel
 	case 15:
 		return AppProtoDeviceAuthRequest
 	case 16:
 		return AppProtoDeviceAuthAck
 	case 17:
-		return AppProtoGatewayReportRequest
+		return AppProtoRetiredGatewayReportRequest
 	case 18:
-		return AppProtoGatewayReportAck
+		return AppProtoRetiredGatewayReportAck
 	case 19:
 		return AppProtoGatewayConnectHello
 	case 20:

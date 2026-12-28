@@ -2,9 +2,7 @@ package control
 
 import (
 	"context"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -25,149 +23,20 @@ import (
 	"sdl-control/util"
 )
 
+// HandleGatewayReportPacket permanently rejects retired HTTP/3 GatewayReportRequest
+// (AppProto 17) packets in P5-03 without touching attacker-controlled gateway_id
+// audit keys. Gateways must connect via the persistent Ed25519 management stream.
 func (c *Controller) HandleGatewayReportPacket(packet *protocol.Packet) (*protocol.Packet, error) {
 	var req pb.GatewayReportRequest
-	if err := proto.Unmarshal(packet.Payload, &req); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(req.GetGatewayId()) == "" {
-		return nil, fmt.Errorf("gateway_id is required")
-	}
-	if c.RetireLegacyGatewayReportEnabled() {
-		gwID := strings.TrimSpace(req.GetGatewayId())
-		// Unauthenticated request: NEVER place attacker-controlled gateway_id into
-		// legacyAudit.pending / Postgres audit keys; aggregate under fixed unknown key.
-		c.recordAndCheckLegacyRejection(legacyAuditUnknownGatewayKey, LegacyMetricGatewayReportRejected, nil, legacyAuditUnknownGatewayKey, "legacy_gateway_report_retired")
-		return c.buildGatewayReportAck(packet, &pb.GatewayReportAck{
-			Ok:           false,
-			Reason:       "legacy_gateway_report_retired: upgrade gateway to gateway_mgmt_stream_v1",
-			GatewayId:    gwID,
-			ExpireUnixMs: time.Now().Add(2 * time.Minute).UnixMilli(),
-		})
-	}
-	if req.GetGatewayChannel() == nil {
-		return nil, fmt.Errorf("gateway_channel is required")
-	}
-	if req.GetReportUnixMs() == 0 {
-		return nil, fmt.Errorf("report_unix_ms is required")
-	}
-	normalizedChannels := cloneGatewayChannels([]*pb.GatewayChannel{req.GetGatewayChannel()})
-	primaryEndpoint := primaryGatewayEndpoint(normalizedChannels)
-	if primaryEndpoint == "" {
-		return nil, fmt.Errorf("gateway_channel must include a valid addr")
-	}
-	channel := normalizedChannels[0]
-	if channel.GetKind() == pb.GatewayChannelKind_GATEWAY_CHANNEL_UDP &&
-		(len(channel.GetUdpPublicKey()) != 32 || channel.GetUdpKeyId() == "") {
-		return nil, fmt.Errorf("UDP gateway_channel requires a 32-byte udp_public_key and udp_key_id")
-	}
-	if strings.TrimSpace(req.GetGatewayId()) == strings.TrimSpace(c.cfg.DefaultGatewayID) &&
-		gatewayServerName(primaryEndpoint) != defaultGatewayHost {
-		return nil, fmt.Errorf("default gateway host must be %s", defaultGatewayHost)
-	}
-	now := time.Now()
-	if err := c.authenticateGatewayReport(&req, now); err != nil {
-		return c.buildGatewayReportAck(packet, &pb.GatewayReportAck{
-			Ok:           false,
-			Reason:       err.Error(),
-			GatewayId:    req.GetGatewayId(),
-			ExpireUnixMs: now.Add(2 * time.Minute).UnixMilli(),
-		})
-	}
-	c.recordGatewaySeen(GatewayNodeInfo{
-		GatewayID:    req.GetGatewayId(),
-		Endpoint:     primaryEndpoint,
-		Version:      strings.TrimSpace(req.GetGatewayVersion()),
-		Capabilities: append([]string{}, req.GetCapabilities()...),
-		Channels:     normalizedChannels,
-		UpdatedAt:    now,
+	_ = proto.Unmarshal(packet.Payload, &req)
+	gwID := strings.TrimSpace(req.GetGatewayId())
+	c.recordAndCheckLegacyRejection(legacyAuditUnknownGatewayKey, LegacyMetricGatewayReportRejected, nil, legacyAuditUnknownGatewayKey, "legacy_gateway_report_retired")
+	return c.buildGatewayReportAck(packet, &pb.GatewayReportAck{
+		Ok:           false,
+		Reason:       "legacy_gateway_report_retired: upgrade gateway to gateway_mgmt_stream_v1",
+		GatewayId:    gwID,
+		ExpireUnixMs: time.Now().Add(2 * time.Minute).UnixMilli(),
 	})
-	if !c.isGatewayAllowed(req.GetGatewayId(), primaryEndpoint) {
-		return c.buildGatewayReportAck(packet, &pb.GatewayReportAck{
-			Ok:           false,
-			Reason:       "gateway not approved",
-			GatewayId:    req.GetGatewayId(),
-			ExpireUnixMs: now.Add(2 * time.Minute).UnixMilli(),
-		})
-	}
-	c.RegisterGatewayNodeWithTransportVersion(
-		req.GetGatewayId(),
-		req.GetGatewayVersion(),
-		req.GetCapabilities(),
-		normalizedChannels,
-	)
-	c.RecordLegacyUsage("__gateway__:"+strings.TrimSpace(req.GetGatewayId()), LegacyMetricGatewayReportAccepted, store.LegacyDispositionUsed, 1)
-
-	ack := &pb.GatewayReportAck{
-		Ok:           true,
-		Reason:       "ok",
-		GatewayId:    req.GetGatewayId(),
-		ExpireUnixMs: now.Add(2 * time.Minute).UnixMilli(),
-	}
-	return c.buildGatewayReportAck(packet, ack)
-}
-
-func (c *Controller) authenticateGatewayReport(req *pb.GatewayReportRequest, now time.Time) error {
-	if len(req.GetNonce()) == 0 {
-		return fmt.Errorf("nonce is required")
-	}
-	if len(req.GetSignature()) == 0 {
-		return fmt.Errorf("signature is required")
-	}
-	proofBytes, err := marshalGatewayReportProof(req)
-	if err != nil {
-		return fmt.Errorf("invalid_gateway_report_proof: %w", err)
-	}
-	gatewayID := strings.TrimSpace(req.GetGatewayId())
-	mac := hmac.New(sha256.New, []byte(c.cfg.GatewayTicketSecret))
-	if _, err := mac.Write(proofBytes); err != nil {
-		return fmt.Errorf("invalid_gateway_report_proof: %w", err)
-	}
-	if !hmac.Equal(mac.Sum(nil), req.GetSignature()) {
-		return fmt.Errorf("invalid_signature")
-	}
-	return c.validateGatewayReplayWindow(gatewayID, req.GetReportUnixMs(), req.GetNonce(), now)
-}
-
-func marshalGatewayReportProof(req *pb.GatewayReportRequest) ([]byte, error) {
-	return proto.MarshalOptions{Deterministic: true}.Marshal(&pb.GatewayReportProof{
-		GatewayId:      req.GetGatewayId(),
-		Capabilities:   append([]string{}, req.GetCapabilities()...),
-		ReportUnixMs:   req.GetReportUnixMs(),
-		Nonce:          append([]byte(nil), req.GetNonce()...),
-		GatewayChannel: cloneGatewayChannel(req.GetGatewayChannel()),
-		GatewayVersion: req.GetGatewayVersion(),
-	})
-}
-
-func (c *Controller) validateGatewayReplayWindow(gatewayID string, reportUnixMs int64, nonce []byte, now time.Time) error {
-	reportTime := time.UnixMilli(reportUnixMs)
-	if now.Sub(reportTime) > gatewayReportFreshnessWindow || reportTime.Sub(now) > gatewayReportFreshnessWindow {
-		return fmt.Errorf("stale_report_timestamp")
-	}
-	nonceKey := hex.EncodeToString(nonce)
-	expireAt := reportTime.Add(gatewayReportFreshnessWindow).UnixMilli()
-	if expireAt < now.UnixMilli() {
-		expireAt = now.Add(gatewayReportFreshnessWindow).UnixMilli()
-	}
-	c.gatewayMu.Lock()
-	defer c.gatewayMu.Unlock()
-	cache := c.gatewayNonce[gatewayID]
-	if cache == nil {
-		cache = make(map[string]int64)
-		c.gatewayNonce[gatewayID] = cache
-	}
-	nowUnixMs := now.UnixMilli()
-	for key, nonceExpireAt := range cache {
-		if nonceExpireAt <= nowUnixMs {
-			delete(cache, key)
-		}
-	}
-	if _, ok := cache[nonceKey]; ok {
-		return fmt.Errorf("replayed_nonce")
-	}
-	cache[nonceKey] = expireAt
-	return nil
 }
 
 func (c *Controller) buildGatewayReportAck(packet *protocol.Packet, ack *pb.GatewayReportAck) (*protocol.Packet, error) {
@@ -178,7 +47,7 @@ func (c *Controller) buildGatewayReportAck(packet *protocol.Packet, ack *pb.Gate
 	return &protocol.Packet{
 		Ver:       protocol.V3,
 		Proto:     protocol.ProtocolService,
-		AppProto:  protocol.AppProtoGatewayReportAck,
+		AppProto:  protocol.AppProtoRetiredGatewayReportAck,
 		SourceTTL: protocol.MAX_TTL,
 		TTL:       protocol.MAX_TTL,
 		SrcIP:     packet.DstIP,
@@ -495,7 +364,6 @@ type gatewayGrantAuthorityContext struct {
 	issuer                 string
 	instanceIDBytes        []byte
 	authorityEnabled       bool
-	legacyTicketsAllowed   bool
 	lookupErr              error
 	hasBinding             bool
 	devicePubKey           []byte
@@ -506,9 +374,7 @@ type gatewayGrantAuthorityContext struct {
 }
 
 func (c *Controller) loadGatewayGrantAuthorityContext(networkKey, deviceID string, now time.Time) gatewayGrantAuthorityContext {
-	out := gatewayGrantAuthorityContext{
-		legacyTicketsAllowed: true,
-	}
+	var out gatewayGrantAuthorityContext
 	if c == nil || c.pgStore == nil || c.manifestShadow == nil {
 		return out
 	}
@@ -523,33 +389,23 @@ func (c *Controller) loadGatewayGrantAuthorityContext(networkKey, deviceID strin
 		if errors.Is(err, sql.ErrNoRows) {
 			return out
 		}
-		log.Warnf("loadGatewayGrantAuthorityContext failed network=%s device=%s: %v (fail-closed, refusing legacy ticket fallback)", networkKey, deviceID, err)
-		return gatewayGrantAuthorityContext{
-			legacyTicketsAllowed: false,
-			lookupErr:            err,
-		}
+		log.Warnf("loadGatewayGrantAuthorityContext failed network=%s device=%s: %v (fail-closed)", networkKey, deviceID, err)
+		return gatewayGrantAuthorityContext{lookupErr: err}
 	}
 	idBytes, err := decodeInstanceUUIDBytes(st.NetworkInstanceID)
 	if err != nil {
-		log.Warnf("loadGatewayGrantAuthorityContext invalid instance id network=%s id=%q: %v (fail-closed, refusing legacy ticket fallback)", networkKey, st.NetworkInstanceID, err)
-		return gatewayGrantAuthorityContext{
-			legacyTicketsAllowed: false,
-			lookupErr:            err,
-		}
+		log.Warnf("loadGatewayGrantAuthorityContext invalid instance id network=%s id=%q: %v (fail-closed)", networkKey, st.NetworkInstanceID, err)
+		return gatewayGrantAuthorityContext{lookupErr: err}
 	}
 	out.issuer = issuer
 	out.instanceIDBytes = idBytes
 	out.authorityEnabled = st.AuthorityEnabled
-	out.legacyTicketsAllowed = st.LegacyTicketsAllowed
 
 	binding, err := c.pgStore.GetMemberBindingByDevice(ctx, issuer, st.NetworkInstanceID, deviceID)
 	if err != nil {
 		if !errors.Is(err, sql.ErrNoRows) {
 			log.Warnf("loadGatewayGrantAuthorityContext binding lookup failed network=%s device=%s: %v (fail-closed)", networkKey, deviceID, err)
-			return gatewayGrantAuthorityContext{
-				legacyTicketsAllowed: false,
-				lookupErr:            err,
-			}
+			return gatewayGrantAuthorityContext{lookupErr: err}
 		}
 	} else {
 		out.hasBinding = true
@@ -560,20 +416,14 @@ func (c *Controller) loadGatewayGrantAuthorityContext(networkKey, deviceID strin
 	rebind, err := c.pgStore.GetActiveVIPRebindForDevice(ctx, issuer, st.NetworkInstanceID, deviceID, now)
 	if err != nil {
 		log.Warnf("loadGatewayGrantAuthorityContext rebind lookup failed network=%s device=%s: %v (fail-closed)", networkKey, deviceID, err)
-		return gatewayGrantAuthorityContext{
-			legacyTicketsAllowed: false,
-			lookupErr:            err,
-		}
+		return gatewayGrantAuthorityContext{lookupErr: err}
 	}
 	if rebind != nil {
 		out.rebindRequiredRevSeq = rebind.RevocationSeq
 		cursors, cErr := c.pgStore.ListGatewayRevocationCursors(ctx, issuer)
 		if cErr != nil {
 			log.Warnf("loadGatewayGrantAuthorityContext revocation cursor lookup failed network=%s device=%s: %v (fail-closed)", networkKey, deviceID, cErr)
-			return gatewayGrantAuthorityContext{
-				legacyTicketsAllowed: false,
-				lookupErr:            cErr,
-			}
+			return gatewayGrantAuthorityContext{lookupErr: cErr}
 		}
 		out.gatewayAckedSeq = make(map[string]uint64, len(cursors))
 		for gwID, cur := range cursors {
@@ -657,16 +507,6 @@ func (c *Controller) buildGatewayAccessGrantsLocked(
 			changed = changed || grantChanged
 		}
 	}
-	if opts.retainExisting && authCtx.rebindRequiredRevSeq == 0 && authCtx.legacyTicketsAllowed {
-		grants = append(grants, c.retainedGatewayAccessGrantsLocked(
-			networkKey,
-			virtualIP,
-			deviceID,
-			nodes,
-			policyRev,
-			now,
-		)...)
-	}
 	sortGatewayAccessGrants(grants, strings.TrimSpace(c.cfg.DefaultGatewayID))
 	return grants, policyRev, changed
 }
@@ -686,14 +526,10 @@ func (c *Controller) gatewayAccessGrantForNodeLocked(
 	authCtx gatewayGrantAuthorityContext,
 	now time.Time,
 ) (*pb.GatewayAccessGrant, bool) {
-	useV2 := c.shouldIssueGatewayTicketV2(node, opts.clientCapabilities, authCtx)
-	if !useV2 && !authCtx.legacyTicketsAllowed {
+	if !c.shouldIssueGatewayTicketV2(node, opts.clientCapabilities, authCtx) {
 		return nil, false
 	}
-	ticketMode := "v1"
-	if useV2 {
-		ticketMode = fmt.Sprintf("v2:%d", authCtx.bindingRevision)
-	}
+	ticketMode := fmt.Sprintf("v2:%d", authCtx.bindingRevision)
 	cacheKey := gatewayGrantCacheKey(networkKey, virtualIP, deviceID, node.GatewayID) + "|" + ticketMode
 	nodeFingerprint := gatewayGrantNodeFingerprint(node) + "|" + ticketMode
 	cached, ok := c.gatewayGrantCache[cacheKey]
@@ -734,7 +570,6 @@ func (c *Controller) gatewayAccessGrantForNodeLocked(
 		leaseSecs,
 		graceSecs,
 		policyRev,
-		useV2,
 		authCtx,
 	)
 	if grant == nil {
@@ -758,16 +593,13 @@ func (c *Controller) shouldIssueGatewayTicketV2(
 	if c.authorityKeys == nil || !c.authorityKeys.ticket.ready() {
 		return false
 	}
-	if !authCtx.hasBinding || len(authCtx.instanceIDBytes) != 16 || len(authCtx.devicePubKey) != 32 || authCtx.bindingRevision == 0 {
+	if !authCtx.authorityEnabled || !authCtx.hasBinding || len(authCtx.instanceIDBytes) != 16 || len(authCtx.devicePubKey) != 32 || authCtx.bindingRevision == 0 {
 		return false
 	}
 	if !hasCapability(node.Capabilities, GatewayInstanceIsolationCapability) {
 		return false
 	}
-	if !hasCapability(clientCaps, GatewayTicketV2Capability) {
-		return false
-	}
-	return authCtx.authorityEnabled || !authCtx.legacyTicketsAllowed
+	return hasCapability(clientCaps, GatewayTicketV2Capability)
 }
 
 func (c *Controller) gatewayGrantSessionKnownLocked(networkKey string, virtualIP uint32, deviceID string, sessionID uint64) bool {
@@ -795,43 +627,6 @@ func (c *Controller) pruneGatewayGrantCacheLocked(now time.Time) {
 	}
 }
 
-func (c *Controller) retainedGatewayAccessGrantsLocked(
-	networkKey string,
-	virtualIP uint32,
-	deviceID string,
-	aliveNodes []GatewayNodeInfo,
-	policyRev uint64,
-	now time.Time,
-) []*pb.GatewayAccessGrant {
-	alive := make(map[string]struct{}, len(aliveNodes))
-	for _, node := range aliveNodes {
-		alive[node.GatewayID] = struct{}{}
-	}
-	prefix := gatewayGrantCachePrefix(networkKey, virtualIP, deviceID)
-	expireThreshold := now.Add(30 * time.Second).UnixMilli()
-	grants := make([]*pb.GatewayAccessGrant, 0)
-	for key, cached := range c.gatewayGrantCache {
-		if !strings.HasPrefix(key, prefix) {
-			continue
-		}
-		if _, ok := alive[cached.gatewayID]; ok {
-			continue
-		}
-		node, ok := c.gatewayNodes[cached.gatewayID]
-		if !ok ||
-			!c.gatewayNodeApprovedLocked(node) ||
-			cached.grant == nil ||
-			cached.expireUnixMs <= expireThreshold ||
-			!strings.HasPrefix(cached.nodeFingerprint, gatewayGrantNodeFingerprint(node)+"|") {
-			continue
-		}
-		grant := cloneGatewayAccessGrant(cached.grant)
-		grant.PolicyRev = policyRev
-		grants = append(grants, grant)
-	}
-	return grants
-}
-
 func (c *Controller) deleteGatewayGrantCacheForGatewayLocked(gatewayID string) {
 	for key, cached := range c.gatewayGrantCache {
 		if cached.gatewayID == gatewayID {
@@ -851,7 +646,6 @@ func (c *Controller) buildGatewayAccessGrantForNode(
 	leaseSecs uint32,
 	graceSecs uint32,
 	policyRev uint64,
-	useV2 bool,
 	authCtx gatewayGrantAuthorityContext,
 ) *pb.GatewayAccessGrant {
 	authGroup := networkKey
@@ -865,58 +659,33 @@ func (c *Controller) buildGatewayAccessGrantForNode(
 		log.Warnf("skip gateway grant: no configured IPv4 gateway for group %q: %v", authGroup, err)
 		return nil
 	}
-	var ticket []byte
-	if useV2 {
-		buf := make([]byte, 12)
-		if _, err := rand.Read(buf); err != nil {
-			log.Warnf("generate ticket id failed for %s: %v", node.GatewayID, err)
-			return nil
-		}
-		nowMs := time.Now().UnixMilli()
-		claims := &pb.GatewayTicketClaims{
-			TicketId:          fmt.Sprintf("%x", buf),
-			NetworkKey:        networkKey,
-			DeviceId:          deviceID,
-			VirtualIp:         virtualIP,
-			VirtualGateway:    util.IpToUint32(gateway),
-			SessionId:         sessionID,
-			PolicyRevision:    policyRev,
-			GatewayIds:        []string{node.GatewayID},
-			IssuedAtUnixMs:    nowMs,
-			NotBeforeUnixMs:   nowMs - 5_000,
-			ExpireUnixMs:      expireUnixMs,
-			LeaseCapSecs:      leaseSecs,
-			GraceCapSecs:      graceSecs,
-			Issuer:            authCtx.issuer,
-			NetworkInstanceId: append([]byte(nil), authCtx.instanceIDBytes...),
-			DevicePubKey:      append([]byte(nil), authCtx.devicePubKey...),
-			BindingRevision:   authCtx.bindingRevision,
-			Permissions:       []string{"relay"},
-		}
-		ticket, err = SignGatewayTicketV2(c.authorityKeys.ticket.keyID, c.authorityKeys.ticket.privateKey, claims)
-	} else {
-		if strings.TrimSpace(c.cfg.GatewayTicketSecret) == "" {
-			err = errors.New("legacy hmac gateway ticket disabled: gateway_ticket_secret is empty")
-		} else {
-			ticket, err = newGatewayTicket(
-				c.cfg.GatewayTicketSecret,
-				networkKey,
-				deviceID,
-				virtualIP,
-				util.IpToUint32(gateway),
-				sessionID,
-				policyRev,
-				[]string{node.GatewayID},
-				"",
-				expireUnixMs,
-				leaseSecs,
-				graceSecs,
-			)
-			if err == nil {
-				c.RecordLegacyUsage(networkKey, LegacyMetricHMACTicketIssued, store.LegacyDispositionUsed, 1)
-			}
-		}
+	buf := make([]byte, 12)
+	if _, err := rand.Read(buf); err != nil {
+		log.Warnf("generate ticket id failed for %s: %v", node.GatewayID, err)
+		return nil
 	}
+	nowMs := time.Now().UnixMilli()
+	claims := &pb.GatewayTicketClaims{
+		TicketId:          fmt.Sprintf("%x", buf),
+		NetworkKey:        networkKey,
+		DeviceId:          deviceID,
+		VirtualIp:         virtualIP,
+		VirtualGateway:    util.IpToUint32(gateway),
+		SessionId:         sessionID,
+		PolicyRevision:    policyRev,
+		GatewayIds:        []string{node.GatewayID},
+		IssuedAtUnixMs:    nowMs,
+		NotBeforeUnixMs:   nowMs - 5_000,
+		ExpireUnixMs:      expireUnixMs,
+		LeaseCapSecs:      leaseSecs,
+		GraceCapSecs:      graceSecs,
+		Issuer:            authCtx.issuer,
+		NetworkInstanceId: append([]byte(nil), authCtx.instanceIDBytes...),
+		DevicePubKey:      append([]byte(nil), authCtx.devicePubKey...),
+		BindingRevision:   authCtx.bindingRevision,
+		Permissions:       []string{"relay"},
+	}
+	ticket, err := SignGatewayTicketV2(c.authorityKeys.ticket.keyID, c.authorityKeys.ticket.privateKey, claims)
 	if err != nil {
 		log.Warnf("build gateway ticket failed for %s: %v", node.GatewayID, err)
 		return nil
@@ -1184,67 +953,6 @@ func gatewayServerName(endpoint string) string {
 		return defaultGatewayHost
 	}
 	return host
-}
-
-const scopedGatewayTicketAlgorithm = "hmac-sha256-network-v1"
-
-func newGatewayTicket(
-	secret string,
-	networkKey string,
-	deviceID string,
-	virtualIP uint32,
-	virtualGateway uint32,
-	sessionID uint64,
-	policyRevision uint64,
-	gatewayIDs []string,
-	gatewayGroupID string,
-	expireUnixMs int64,
-	leaseCapSecs uint32,
-	graceCapSecs uint32,
-) ([]byte, error) {
-	if strings.TrimSpace(networkKey) == "" {
-		return nil, fmt.Errorf("gateway ticket network key is required")
-	}
-	buf := make([]byte, 12)
-	if _, err := rand.Read(buf); err != nil {
-		return nil, err
-	}
-	nowMs := time.Now().UnixMilli()
-	claims := &pb.GatewayTicketClaims{
-		TicketId:        fmt.Sprintf("%x", buf),
-		NetworkKey:      networkKey,
-		DeviceId:        deviceID,
-		VirtualIp:       virtualIP,
-		VirtualGateway:  virtualGateway,
-		SessionId:       sessionID,
-		PolicyRevision:  policyRevision,
-		GatewayIds:      append([]string{}, gatewayIDs...),
-		GatewayGroupId:  gatewayGroupID,
-		IssuedAtUnixMs:  nowMs,
-		NotBeforeUnixMs: nowMs - 5_000,
-		ExpireUnixMs:    expireUnixMs,
-		LeaseCapSecs:    leaseCapSecs,
-		GraceCapSecs:    graceCapSecs,
-	}
-	claimsBytes, err := proto.MarshalOptions{Deterministic: true}.Marshal(claims)
-	if err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(secret) == "" {
-		return nil, fmt.Errorf("gateway ticket secret is required")
-	}
-	mac := hmac.New(sha256.New, []byte(secret))
-	// An old gateway must not accept this signature even if Alg is rewritten.
-	_, _ = mac.Write([]byte(scopedGatewayTicketAlgorithm + "\x00"))
-	if _, err := mac.Write(claimsBytes); err != nil {
-		return nil, err
-	}
-	ticket := &pb.SignedGatewayTicket{
-		Alg:       scopedGatewayTicketAlgorithm,
-		Claims:    claimsBytes,
-		Signature: mac.Sum(nil),
-	}
-	return proto.MarshalOptions{Deterministic: true}.Marshal(ticket)
 }
 
 func matchDomainAndGroup(token string, domains map[string]config.DomainConfig) (string, string, bool) {

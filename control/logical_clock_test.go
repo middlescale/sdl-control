@@ -28,7 +28,7 @@ func TestControlResponsesPopulateServerTimeUnixMs(t *testing.T) {
 
 	// 1. HandshakeResponse carries server_time_unix_ms.
 	before := time.Now().UnixMilli()
-	hsResp := testHandshake(t, ctrl, "udp_endpoint_report_v1")
+	hsResp := testHandshake(t, ctrl, allModernTestClientCaps()...)
 	after := time.Now().UnixMilli()
 	if hsResp.GetServerTimeUnixMs() < before || hsResp.GetServerTimeUnixMs() > after {
 		t.Fatalf("HandshakeResponse.server_time_unix_ms=%d outside [%d, %d]", hsResp.GetServerTimeUnixMs(), before, after)

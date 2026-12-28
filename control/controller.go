@@ -35,7 +35,6 @@ type Controller struct {
 	gatewayNodes            map[string]GatewayNodeInfo
 	gatewayAllow            map[string]string
 	gatewaySeen             map[string]GatewayNodeInfo
-	gatewayNonce            map[string]map[string]int64
 	gatewayGrantFingerprint string
 	gatewayGrantPolicyRev   uint64
 	gatewayGrantCache       map[string]cachedGatewayGrant
@@ -164,11 +163,8 @@ type ExitNodeAdminView struct {
 	UpdatedAtUnix      int64  `json:"updated_at_unix,omitempty"`
 }
 
-const maxPunchAttemptsPerPair = 3
-const manualPunchPairDedupWindow = 3 * time.Second
 const gatewayNodeLease = 90 * time.Second
 const deviceAuthChallengeTTL = 60 * time.Second
-const gatewayReportFreshnessWindow = 2 * time.Minute
 const gatewayGrantLease = 5 * time.Minute
 const gatewayGrantGrace = 45 * time.Second
 const defaultGatewayID = "default"
@@ -192,8 +188,6 @@ func durationFromEnvSeconds(name string, fallback time.Duration) time.Duration {
 
 var supportedHandshakeCapabilities = map[string]struct{}{
 	"udp_endpoint_report_v1":       {},
-	"punch_coord_v1":               {},
-	"gateway_ticket_v1":            {},
 	GatewayTicketV2Capability:      {},
 	capabilityGatewayUDPV2:         {},
 	ManifestShadowCapability:       {},
@@ -240,13 +234,9 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 	ctrl := &Controller{
 		pgStore: pgStore,
 		nc: NetworkControl{
-			VirtualNetwork:       *NewExpireMap[string, *NetworkInfo](7 * 24 * time.Hour),
-			IPSessions:           *NewExpireMap[IpSessionKey, net.Addr](24 * time.Hour),
-			CipherSessions:       *NewExpireMap[string, struct{}](24 * time.Hour),
-			PunchSessions:        *NewExpireMap[string, *PunchSession](10 * time.Minute),
-			PunchPairCooldown:    *NewExpireMap[string, struct{}](20 * time.Second),
-			ManualPunchPairDedup: *NewExpireMap[string, struct{}](manualPunchPairDedupWindow),
-			PunchPairRetry:       *NewExpireMap[string, PunchRetryState](30 * time.Minute),
+			VirtualNetwork: *NewExpireMap[string, *NetworkInfo](7 * 24 * time.Hour),
+			IPSessions:     *NewExpireMap[IpSessionKey, net.Addr](24 * time.Hour),
+			CipherSessions: *NewExpireMap[string, struct{}](24 * time.Hour),
 		},
 		um:                       um,
 		gs:                       gatewayStore,
@@ -255,7 +245,6 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		gatewayNodes:             make(map[string]GatewayNodeInfo),
 		gatewayAllow:             gatewayAllow,
 		gatewaySeen:              make(map[string]GatewayNodeInfo),
-		gatewayNonce:             make(map[string]map[string]int64),
 		gatewayGrantCache:        make(map[string]cachedGatewayGrant),
 		exitNodeApproved:         exitNodeApproved,
 		pendingDebugCollect:      make(map[uint64]*pendingDebugCollectEntry),
@@ -445,15 +434,67 @@ func (c *Controller) PgStore() *store.Store {
 	return c.pgStore
 }
 
+// ValidateP503StartupAuthority verifies that PostgreSQL, all Ed25519
+// authority/manifest signing roots, and every existing active network instance
+// in PostgreSQL satisfy P5-03 retirement preconditions (strictly read-only:
+// never mutates existing network rows).
+func (c *Controller) ValidateP503StartupAuthority() error {
+	if c == nil || c.pgStore == nil {
+		return fmt.Errorf("DATABASE_URL/PostgreSQL is required")
+	}
+	if c.manifestShadow == nil || !c.manifestShadow.IsEnabled() {
+		return fmt.Errorf("manifest authority (SDL_MANIFEST_SHADOW_ISSUER + signing key) must be enabled")
+	}
+	if c.manifestShadow.signingKey == nil || c.manifestShadow.keyID == "" {
+		return fmt.Errorf("manifest signing private key (SDL_MANIFEST_SHADOW_PRIVATE_KEY) is required")
+	}
+	if c.authorityKeys == nil || !c.authorityKeys.ticket.ready() || !c.authorityKeys.gwAuth.ready() || !c.authorityKeys.revocation.ready() {
+		return fmt.Errorf("Ed25519 authority signing keys (ticket, gw_auth, revocation) must all be configured")
+	}
+	issuer := c.effectiveAuthorityIssuer()
+	if issuer == "" {
+		return fmt.Errorf("manifest issuer (SDL_MANIFEST_SHADOW_ISSUER) is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	states, err := c.pgStore.ListNetworkRetirementStates(ctx, issuer)
+	if err != nil {
+		return fmt.Errorf("read existing network retirement states failed: %w", err)
+	}
+	var violations []string
+	for _, st := range states {
+		var unmet []string
+		if strings.TrimSpace(st.RetirementMode) != store.RetirementModeModernOnly {
+			unmet = append(unmet, fmt.Sprintf("retirement_mode=%q (expected %q)", st.RetirementMode, store.RetirementModeModernOnly))
+		}
+		if !st.AuthorityEnabled {
+			unmet = append(unmet, "authority_enabled=false")
+		}
+		if st.LegacyTicketsAllowed {
+			unmet = append(unmet, "legacy_tickets_allowed=true")
+		}
+		if !st.AutonomousPunchEnabled {
+			unmet = append(unmet, "autonomous_punch_enabled=false")
+		}
+		if len(unmet) > 0 {
+			violations = append(violations, fmt.Sprintf("%s (%s)", st.NetworkKey, strings.Join(unmet, ", ")))
+		}
+	}
+	if len(violations) > 0 {
+		return fmt.Errorf(
+			"refusing P5-03 startup: %d active network(s) have not completed P5-02 retirement migration (finish migration on 1.1.0 before upgrading): %s",
+			len(violations),
+			strings.Join(violations, "; "),
+		)
+	}
+	return nil
+}
+
 func (c *Controller) Stop() {
 	c.closeLegacyAudit()
 	c.nc.VirtualNetwork.Stop()
 	c.nc.IPSessions.Stop()
 	c.nc.CipherSessions.Stop()
-	c.nc.PunchSessions.Stop()
-	c.nc.PunchPairCooldown.Stop()
-	c.nc.ManualPunchPairDedup.Stop()
-	c.nc.PunchPairRetry.Stop()
 }
 
 func (c *Controller) buildServicePacket(request *protocol.Packet, appProto protocol.AppProtocol, msg proto.Message) (*protocol.Packet, error) {
@@ -594,10 +635,6 @@ func (c *Controller) resolveDNSServiceIP(group string) string {
 }
 
 func buildDeviceInfoList(clients map[uint32]ClientInfo, selfIP uint32) []*pb.DeviceInfo {
-	return buildDeviceInfoListWithOptions(clients, selfIP, false)
-}
-
-func buildDeviceInfoListWithOptions(clients map[uint32]ClientInfo, selfIP uint32, omitOnlineKxPub bool) []*pb.DeviceInfo {
 	self, ok := clients[selfIP]
 	if !ok {
 		return nil
@@ -611,16 +648,11 @@ func buildDeviceInfoListWithOptions(clients map[uint32]ClientInfo, selfIP uint32
 		if clientNetworkScope(info, "") != selfScope {
 			continue
 		}
-		var onlineKxPub []byte
-		if !omitOnlineKxPub {
-			onlineKxPub = append([]byte(nil), info.OnlineKxPub...)
-		}
 		item := &pb.DeviceInfo{
 			Name:                 info.Name,
 			VirtualIp:            ip,
 			DeviceId:             info.DeviceId,
 			DevicePubKey:         append([]byte(nil), info.DevicePubKey...),
-			OnlineKxPub:          onlineKxPub,
 			PreferredChannelMode: info.PreferredChannelMode,
 			ExitNodeAdvertised:   clientExitNodeAdvertised(info),
 		}

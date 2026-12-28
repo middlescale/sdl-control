@@ -544,18 +544,19 @@ func (c *Controller) ManifestShadowEnabled() bool {
 }
 
 func (c *Controller) SetManifestShadowEnabled(enabled bool) error {
+	if !enabled {
+		return errors.New("manifest authority cannot be disabled: legacy non-authority mode is retired (P5-03)")
+	}
 	if c.pgStore == nil || c.manifestShadow == nil {
 		return errors.New("manifest shadow requires DATABASE_URL")
 	}
-	if enabled && c.manifestShadow.Issuer() == "" {
+	if c.manifestShadow.Issuer() == "" {
 		return errors.New("SDL_MANIFEST_SHADOW_ISSUER is not configured")
 	}
-	c.manifestShadow.SetEnabled(enabled)
-	if enabled {
-		ctx, cancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
-		defer cancel()
-		c.WarmupManifestShadowHints(ctx)
-	}
+	c.manifestShadow.SetEnabled(true)
+	ctx, cancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
+	defer cancel()
+	c.WarmupManifestShadowHints(ctx)
 	return nil
 }
 

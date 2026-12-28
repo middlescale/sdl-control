@@ -82,48 +82,6 @@ type streamHub struct {
 
 var errStreamUnavailable = errors.New("stream unavailable")
 
-func logPunchStartDispatch(prefix string, push *protocol.Packet, dispatchErr error) {
-	if push == nil || push.DstIP == nil {
-		return
-	}
-	dispatched := dispatchErr == nil
-	var start pb.PunchStart
-	if err := proto.Unmarshal(push.Payload, &start); err != nil {
-		if dispatched {
-			log.Debugf("%s: %s", prefix, push.DstIP)
-		} else {
-			log.Warnf("%s: %s err=%v", prefix, push.DstIP, dispatchErr)
-		}
-		return
-	}
-	peer := "-"
-	if start.GetTarget() != 0 {
-		peer = util.Uint32ToIP(start.GetTarget()).String()
-	}
-	if dispatched {
-		log.Debugf(
-			"%s session_id=%d attempt=%d deliver_to=%s peer=%s peer_endpoint_count=%d",
-			prefix,
-			start.GetSessionId(),
-			start.GetAttempt(),
-			push.DstIP,
-			peer,
-			len(start.GetPeerEndpoints()),
-		)
-		return
-	}
-	log.Warnf(
-		"%s session_id=%d attempt=%d deliver_to=%s peer=%s peer_endpoint_count=%d err=%v",
-		prefix,
-		start.GetSessionId(),
-		start.GetAttempt(),
-		push.DstIP,
-		peer,
-		len(start.GetPeerEndpoints()),
-		dispatchErr,
-	)
-}
-
 func newStreamHub() *streamHub {
 	return &streamHub{
 		byIP:      make(map[uint32]*sessionStream),
@@ -403,7 +361,6 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 	defer sessionWriter.close()
 	buf := make([]byte, 4096)
 	frameBuf := make([]byte, 0, 8192)
-	lastSweepMs := int64(0)
 	for {
 		n, err := session.Read(buf)
 		if err != nil && !(err == io.EOF && n > 0) {
@@ -438,11 +395,6 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 			}
 			controlTraffic.record("received", packetRaw)
 			packet.RouteNetworkKey = sessionNetworkKey
-			nowMs := time.Now().UnixMilli()
-			if nowMs-lastSweepMs >= 1000 {
-				ctrl.ReconcilePunchSessions(nowMs)
-				lastSweepMs = nowMs
-			}
 
 			if packet.Proto == protocol.ProtocolService {
 				var respPacket *protocol.Packet
@@ -559,16 +511,11 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 						log.Errorf("HandleDeviceAuthProofPacket error: %v", err)
 						continue
 					}
-				case protocol.AppProtoGatewayReportRequest:
+				case protocol.AppProtoRetiredGatewayReportRequest:
 					respPacket, err = ctrl.HandleGatewayReportPacket(packet)
 					if err != nil {
 						log.Errorf("HandleGatewayReportPacket error: %v", err)
 						continue
-					}
-					if gatewayPushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForGatewayChangeIfNeeded(); pushErr != nil {
-						log.Errorf("BuildPushDeviceListPacketsForGatewayChangeIfNeeded error: %v", pushErr)
-					} else if len(gatewayPushPackets) > 0 {
-						deferredPushPackets = append(deferredPushPackets, gatewayPushPackets...)
 					}
 				case protocol.AppProtoGatewayMgmtHello:
 					respPacket, err = ctrl.HandleGatewayMgmtHelloPacket(packet, gwMgmtState)
@@ -696,24 +643,6 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 							}
 						}
 					}
-					startPackets, err := ctrl.BuildPunchStartPacketsFromStatusInNetwork(packet, sessionNetworkKey)
-					if err != nil {
-						log.Errorf("BuildPunchStartPacketsFromStatus error: %v", err)
-					} else {
-						if len(startPackets) > 0 {
-							log.Debugf("status-triggered PunchStart packets: %d", len(startPackets))
-						}
-						for _, push := range startPackets {
-							if push == nil || push.DstIP == nil {
-								continue
-							}
-							if err := quicStreams.writeToRoute(push.RouteNetworkKey, ipToUint32(push.DstIP), push.Marshal()); err != nil {
-								logPunchStartDispatch("status-triggered PunchStart dispatch failed", push, err)
-							} else {
-								logPunchStartDispatch("status-triggered PunchStart dispatched", push, nil)
-							}
-						}
-					}
 					continue
 				case protocol.AppProtoDebugCollectResponse:
 					if !requireRegisteredSession(packet, "DebugCollectResponse") {
@@ -751,47 +680,12 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 						log.Errorf("HandleDebugWatchEvent error: %v", err)
 					}
 					continue
-				case protocol.AppProtoPunchRequest:
-					if !requireRegisteredSession(packet, "PunchRequest") {
-						continue
-					}
-					respPacket, err = ctrl.HandlePunchRequestPacketInNetwork(packet, sessionNetworkKey)
-					if err != nil {
-						log.Errorf("HandlePunchRequestPacket error: %v", err)
-						continue
-					}
-					startPackets, err := ctrl.BuildPunchStartPacketsInNetwork(packet, sessionNetworkKey)
-					if err != nil {
-						log.Errorf("BuildPunchStartPackets error: %v", err)
-						continue
-					}
-					for _, push := range startPackets {
-						if push == nil || push.DstIP == nil {
-							continue
-						}
-						if err := quicStreams.writeToRoute(push.RouteNetworkKey, ipToUint32(push.DstIP), push.Marshal()); err != nil {
-							logPunchStartDispatch("PunchStart dispatch failed", push, err)
-						} else {
-							logPunchStartDispatch("PunchStart dispatched", push, nil)
-						}
-					}
-				case protocol.AppProtoPunchAck:
-					if !requireRegisteredSession(packet, "PunchAck") {
-						continue
-					}
-					err = ctrl.HandlePunchAckPacket(packet)
-					if err != nil {
-						log.Errorf("HandlePunchAckPacket error: %v", err)
-					}
-					continue
-				case protocol.AppProtoPunchResult:
-					if !requireRegisteredSession(packet, "PunchResult") {
-						continue
-					}
-					err = ctrl.HandlePunchResultPacket(packet)
-					if err != nil {
-						log.Errorf("HandlePunchResultPacket error: %v", err)
-					}
+				case protocol.AppProtoRetiredPunchRequest,
+					protocol.AppProtoRetiredPunchAck,
+					protocol.AppProtoRetiredPunchStart,
+					protocol.AppProtoRetiredPunchResult,
+					protocol.AppProtoRetiredPunchCancel:
+					ctrl.RecordRetiredPunchPacketDropped(sessionNetworkKey, remoteAddr, sessionDeviceID)
 					continue
 				default:
 					log.Debugf("忽略非 service处理类型 Packet: %d", packet.AppProto)

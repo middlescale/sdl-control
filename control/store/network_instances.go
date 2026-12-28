@@ -53,8 +53,9 @@ type NetworkInstanceInitPolicy struct {
 // CreateNetworkInstance is for explicit provisioning, not registration.
 // Repeating a request must reuse its instance UUID. Using a new UUID for an
 // already active name fails; a retired UUID cannot be provisioned again.
+// In P5-03, all brand-new instances unconditionally initialize in modern_only.
 func (s *Store) CreateNetworkInstance(ctx context.Context, issuer, instanceID, networkKey string) error {
-	return s.CreateNetworkInstanceWithPolicy(ctx, issuer, instanceID, networkKey, NetworkInstanceInitPolicy{})
+	return s.CreateNetworkInstanceWithPolicy(ctx, issuer, instanceID, networkKey, NetworkInstanceInitPolicy{ModernOnly: true})
 }
 
 func (s *Store) CreateNetworkInstanceWithPolicy(
@@ -106,8 +107,9 @@ func (s *Store) CreateNetworkInstanceWithPolicy(
 // EnsureNetworkInstance idempotently provisions an active instance for
 // (issuer, networkKey). Concurrent first callers race safely on the active
 // partial unique index and all observe the same committed instance UUID.
+// In P5-03, all brand-new instances unconditionally initialize in modern_only.
 func (s *Store) EnsureNetworkInstance(ctx context.Context, issuer, networkKey, candidateInstanceID string) (string, bool, error) {
-	return s.EnsureNetworkInstanceWithPolicy(ctx, issuer, networkKey, candidateInstanceID, NetworkInstanceInitPolicy{})
+	return s.EnsureNetworkInstanceWithPolicy(ctx, issuer, networkKey, candidateInstanceID, NetworkInstanceInitPolicy{ModernOnly: true})
 }
 
 func (s *Store) EnsureNetworkInstanceWithPolicy(

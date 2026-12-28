@@ -164,15 +164,7 @@ func TestOnDemandPolicyGateAutoDowngradeAndRollbackWakeup(t *testing.T) {
 		AuthorityEnabled:  true,
 	})
 
-	// Enabling OnDemand before autonomous punch must be rejected.
-	if _, err := ctrl.SetNetworkOnDemandControl(context.Background(), netKey, true, 0, 0, 0); err == nil {
-		t.Fatal("expected error enabling ondemand before autonomous punch")
-	}
-
-	// Enable autonomous punch first, then OnDemand.
-	if _, err := ctrl.SetNetworkAutonomousPunch(context.Background(), netKey, true); err != nil {
-		t.Fatalf("SetNetworkAutonomousPunch: %v", err)
-	}
+	// In P5-03 autonomous punch is permanently enabled, so OnDemand can be enabled directly.
 	st, err := ctrl.SetNetworkOnDemandControl(context.Background(), netKey, true, 21600, 43200, 604800)
 	if err != nil {
 		t.Fatalf("SetNetworkOnDemandControl(true): %v", err)
@@ -183,14 +175,7 @@ func TestOnDemandPolicyGateAutoDowngradeAndRollbackWakeup(t *testing.T) {
 	epochAfterEnable := st.SyncPolicyEpoch
 
 	// Register two full-capability clients (A and B).
-	fullCaps := []string{
-		"udp_endpoint_report_v1",
-		"punch_coord_v1",
-		"gateway_ticket_v1",
-		PeerPunchCoordCapability,
-		PeerManifestSyncCapability,
-		OnDemandControlCapability,
-	}
+	fullCaps := allModernTestClientCaps()
 	respA := mustRegisterWithCaps(t, ctrl, "dev-od-a", "node-a", &net.UDPAddr{IP: net.ParseIP("198.51.100.1"), Port: 10001}, fullCaps)
 	if !respA.GetOndemandControlEffective() || respA.GetSyncPolicyEpoch() != epochAfterEnable {
 		t.Fatalf("expected A effective=true epoch=%d, got effective=%t epoch=%d", epochAfterEnable, respA.GetOndemandControlEffective(), respA.GetSyncPolicyEpoch())
@@ -208,24 +193,24 @@ func TestOnDemandPolicyGateAutoDowngradeAndRollbackWakeup(t *testing.T) {
 		t.Fatalf("expected 0 PushDeviceList broadcasts under effective OnDemand, got %d", len(pushes))
 	}
 
-	// Legacy client C joins WITHOUT ondemand_control_v1 -> automatic downgrade + policy_epoch bump + Gateway wakeup hint!
-	legacyCaps := []string{"udp_endpoint_report_v1", "punch_coord_v1", "gateway_ticket_v1"}
-	respC := mustRegisterWithCaps(t, ctrl, "dev-od-c", "node-c", &net.UDPAddr{IP: net.ParseIP("198.51.100.3"), Port: 10003}, legacyCaps)
-	if respC.GetOndemandControlEffective() {
-		t.Fatal("expected legacy client join to auto-downgrade effective_ondemand_allowed to false")
+	// In P5-03, a legacy client WITHOUT ondemand_control_v1 is explicitly rejected
+	// and MUST NOT downgrade the network's OnDemand mode.
+	reqC := newBaseRegisterReq("dev-od-c", "node-c")
+	pubC, privC := testDeviceKeypair(reqC.GetDeviceId())
+	reqC.DevicePubKey = append([]byte(nil), pubC...)
+	ensureAuthed(t, ctrl, reqC.GetToken(), reqC.GetDeviceId(), reqC.GetDevicePubKey())
+	nonceC := bytes.Repeat([]byte{0x55}, registrationNonceLen)
+	signRegistrationRequestWithKey(reqC, nonceC, privC)
+	rawC, _ := proto.Marshal(reqC)
+	_, _, _, errC := ctrl.HandleRegistrationPacketWithSession(&protocol.Packet{
+		Ver: protocol.V3, Proto: protocol.ProtocolService, AppProto: protocol.AppProtoRegistrationRequest,
+		SrcIP: net.IPv4(0, 0, 0, 2), DstIP: net.IPv4(0, 0, 0, 1), Payload: rawC,
+	}, &net.UDPAddr{IP: net.ParseIP("198.51.100.3"), Port: 10003}, []string{"udp_endpoint_report_v1"}, nonceC)
+	if errC == nil {
+		t.Fatal("expected legacy client without ondemand_control_v1 to be rejected in P5-03")
 	}
-	if respC.GetSyncPolicyEpoch() <= epochAfterEnable {
-		t.Fatalf("expected sync_policy_epoch to bump on auto-downgrade (was %d, got %d)", epochAfterEnable, respC.GetSyncPolicyEpoch())
-	}
-	downgradedEpoch := respC.GetSyncPolicyEpoch()
-
-	// Now PushDeviceList broadcasts must be restored because effective_ondemand_allowed == false.
-	pushesAfterDowngrade, err := ctrl.BuildPushDeviceListPacketsForPeerChangeInNetwork(netKey, respC.GetVirtualIp())
-	if err != nil {
-		t.Fatalf("BuildPushDeviceListPacketsForPeerChangeInNetwork after downgrade: %v", err)
-	}
-	if len(pushesAfterDowngrade) == 0 {
-		t.Fatal("expected PushDeviceList broadcasts restored after auto-downgrade")
+	if eff, _, _ := ctrl.EvaluateEffectiveOnDemand(netKey); !eff {
+		t.Fatal("expected network OnDemand mode to stay enabled after rejecting legacy client")
 	}
 
 	// Re-seed cached manifest hint after client auth mutations (which clear the
@@ -249,8 +234,8 @@ func TestOnDemandPolicyGateAutoDowngradeAndRollbackWakeup(t *testing.T) {
 	if stRollback.OnDemandControlEnabled || stRollback.EffectiveOnDemandAllowed {
 		t.Fatalf("expected disabled after rollback, got %+v", stRollback)
 	}
-	if stRollback.SyncPolicyEpoch <= downgradedEpoch {
-		t.Fatalf("expected rollback to bump sync_policy_epoch past %d, got %d", downgradedEpoch, stRollback.SyncPolicyEpoch)
+	if stRollback.SyncPolicyEpoch <= epochAfterEnable {
+		t.Fatalf("expected rollback to bump sync_policy_epoch past %d, got %d", epochAfterEnable, stRollback.SyncPolicyEpoch)
 	}
 
 	// Verify Gateway received wakeup hint carrying the rollback policy_epoch
@@ -392,7 +377,7 @@ func TestCoalescedHalfLifeRenewalAndReconnectHintBatchPostgres(t *testing.T) {
 	helloPayload, _ := proto.Marshal(&pb.GatewayMgmtHello{
 		GatewayId:        "gw-batch-1",
 		GatewayPubKey:    gwPub,
-		Capabilities:     []string{GatewayMgmtStreamCapability, ManifestNotifyCapability},
+		Capabilities:     requiredModernGatewayCapabilities,
 		GatewayChannel:   gwCh,
 		GatewayVersion:   "dev",
 		ClientNonce:      clientNonce,
@@ -414,7 +399,7 @@ func TestCoalescedHalfLifeRenewalAndReconnectHintBatchPostgres(t *testing.T) {
 		ServerNonce:    chal.GetServerNonce(),
 		ClientNonce:    clientNonce,
 		AuthUnixMs:     authNowMs,
-		Capabilities:   []string{GatewayMgmtStreamCapability, ManifestNotifyCapability},
+		Capabilities:   requiredModernGatewayCapabilities,
 		GatewayChannel: gwCh,
 		GatewayVersion: "dev",
 	})

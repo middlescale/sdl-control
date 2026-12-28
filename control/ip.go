@@ -146,24 +146,18 @@ type ClientInfo struct {
 	Address   net.Addr
 
 	DevicePubKey []byte
-	OnlineKxPub  []byte
 
 	LastJoin int64 // Unix时间戳 (timestamp)
 
-	ClientStatus         *ClientStatusInfo // 只有 DataPlaneReachable 时才有值
+	ClientStatus         *ClientStatusInfo // 运行态指标与 Exit Node 状态
 	PreferredChannelMode pb.ChannelMode
 }
 
 type ClientStatusInfo struct {
-	P2PList             []net.IP
-	PublicUDPEndpoints  []*net.UDPAddr
-	LocalUDPEndpoints   []*net.UDPAddr
-	UpStream            uint64
-	DownStream          uint64
-	IsCone              bool
-	PunchTriggerReason  string
-	RecoveryPunchTarget uint32
-	UpdateTime          int64 // Unix时间戳 (timestamp)
-	ExitNodeAdvertised  bool
-	ExitNodeLocalReady  bool
+	P2PList            []net.IP
+	UpStream           uint64
+	DownStream         uint64
+	UpdateTime         int64 // Unix时间戳 (timestamp)
+	ExitNodeAdvertised bool
+	ExitNodeLocalReady bool
 }

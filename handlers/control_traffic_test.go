@@ -59,7 +59,7 @@ func TestTrafficClassification(t *testing.T) {
 	m.record("received", frame)
 	frame[2] = 255
 	m.record("received", frame)
-	frame[2] = byte(protocol.AppProtoGatewayReportRequest)
+	frame[2] = byte(protocol.AppProtoRetiredGatewayReportRequest)
 	m.record("received", frame)
 	rows := m.snapshot().Counts
 	if len(rows) != 3 || rows[0].Protocol != "gateway_report" || rows[1].Code != nil || rows[1].Frames != 2 {

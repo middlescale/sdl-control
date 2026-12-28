@@ -17,14 +17,6 @@ type NetworkControl struct {
 	IPSessions ExpireMap[IpSessionKey, net.Addr]
 	// 链路上的加密会话上下文占位（按远端地址跟踪）
 	CipherSessions ExpireMap[string, struct{}]
-	// 打洞会话状态（session_id + attempt）
-	PunchSessions ExpireMap[string, *PunchSession]
-	// 打洞触发冷却（pair key）
-	PunchPairCooldown ExpireMap[string, struct{}]
-	// Manual recovery de-duplication for simultaneous bidirectional payload.
-	ManualPunchPairDedup ExpireMap[string, struct{}]
-	// 打洞重试状态（pair key）
-	PunchPairRetry ExpireMap[string, PunchRetryState]
 }
 
 func (nc *NetworkControl) forEachVirtualNetworkRead(networkKey string, visit func(key string, network *NetworkInfo) bool) {
@@ -313,26 +305,6 @@ func (nc *NetworkControl) UpdateClientByVirtualIPInNetwork(networkKey string, vi
 	return false
 }
 
-func (nc *NetworkControl) FindPunchSession(sessionID uint64, attempt uint32) (*PunchSession, bool) {
-	return nc.FindPunchSessionInNetwork("", sessionID, attempt)
-}
-
-func (nc *NetworkControl) FindPunchSessionInNetwork(networkKey string, sessionID uint64, attempt uint32) (*PunchSession, bool) {
-	if strings.TrimSpace(networkKey) != "" {
-		return nc.PunchSessions.Get(punchSessionKey(networkKey, sessionID, attempt))
-	}
-	if session, ok := nc.PunchSessions.Get(punchSessionKey("", sessionID, attempt)); ok {
-		return session, true
-	}
-	nc.PunchSessions.mutex.RLock()
-	defer nc.PunchSessions.mutex.RUnlock()
-	for _, session := range nc.PunchSessions.data {
-		if session != nil && session.SessionID == sessionID && session.Attempt == attempt {
-			return session, true
-		}
-	}
-	return nil, false
-}
 func (c *Controller) clientOwnsVirtualIP(virtualIP uint32, deviceID string) bool {
 	return c.clientOwnsVirtualIPInNetwork("", virtualIP, deviceID)
 }

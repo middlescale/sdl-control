@@ -9,14 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	log "github.com/sirupsen/logrus"
 	"google.golang.org/protobuf/proto"
-	"sdl-control/control/store"
 	"sdl-control/protocol"
 	"sdl-control/protocol/pb"
 	"sdl-control/util"
@@ -46,20 +44,6 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet) (*protoco
 		return nil, err
 	}
 	negotiatedCapabilities := negotiateHandshakeCapabilities(req.GetCapabilities())
-	if !c.ManifestShadowEnabled() {
-		negotiatedCapabilities = slices.DeleteFunc(negotiatedCapabilities, func(capability string) bool {
-			return capability == ManifestShadowCapability ||
-				capability == ManifestAuthorityCapability ||
-				capability == OfflineColdStartCapability ||
-				capability == PeerHandshakeNoiseXXCapability ||
-				capability == NoiseOnlyPeerCryptoCapability
-		})
-	}
-	if c.authorityKeys == nil || !c.authorityKeys.ticket.ready() {
-		negotiatedCapabilities = slices.DeleteFunc(negotiatedCapabilities, func(capability string) bool {
-			return capability == GatewayTicketV2Capability
-		})
-	}
 	registrationNonce := make([]byte, registrationNonceLen)
 	if _, err := rand.Read(registrationNonce); err != nil {
 		return nil, fmt.Errorf("generate registration nonce failed: %w", err)
@@ -136,8 +120,7 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	gateMu.RLock()
 	defer gateMu.RUnlock()
 
-	var effectiveRetirementMode string
-	needAutoProvisionModern := false
+	var needAutoProvisionModern bool
 	if c.pgStore != nil && c.manifestShadow != nil && c.manifestShadow.IsEnabled() {
 		issuer := c.effectiveAuthorityIssuer()
 		if issuer == "" {
@@ -147,69 +130,30 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 		st, rmErr := c.pgStore.GetNetworkRetirementState(rmCtx, issuer, preNetworkIdentity.Key())
 		rmCancel()
 		if rmErr == nil {
-			mode, valid := normalizeRetirementMode(st.RetirementMode)
-			if !valid {
-				return nil, 0, NetworkIdentity{}, fmt.Errorf("temporary error: invalid retirement_mode %q for network %s", st.RetirementMode, preNetworkIdentity.Key())
-			}
-			if c.RequireAllNetworksAuthorityEnabled() && !st.AuthorityEnabled {
-				c.recordAndCheckLegacyRejection(preNetworkIdentity.Key(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), "authority_enabled=false under strict gate")
+			if !st.AuthorityEnabled {
+				c.recordAndCheckLegacyRejection(preNetworkIdentity.Key(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), "authority_enabled=false retired in P5-03")
 				return nil, 0, NetworkIdentity{}, fmt.Errorf("network %s requires manifest authority enabled", preNetworkIdentity.Key())
 			}
 			c.cacheNetworkRetirementState(st)
-			effectiveRetirementMode = mode
 		} else if errors.Is(rmErr, sql.ErrNoRows) {
-			if c.NewNetworksModernOnlyEnabled() {
-				effectiveRetirementMode = store.RetirementModeModernOnly
-				needAutoProvisionModern = true
-			} else if c.RequireAllNetworksAuthorityEnabled() {
-				c.recordAndCheckLegacyRejection(preNetworkIdentity.Key(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), "unprovisioned network under strict authority gate")
-				return nil, 0, NetworkIdentity{}, fmt.Errorf("network %s requires manifest authority provisioned", preNetworkIdentity.Key())
-			} else {
-				effectiveRetirementMode = store.RetirementModeCompatible
-			}
+			// P5-03: all brand-new networks unconditionally initialize in modern_only.
+			needAutoProvisionModern = true
 		} else {
-			// Fail closed: NEVER downgrade an unknown or DB-errored retirement state
-			// to Compatible; return a retryable error instead.
-			return nil, 0, NetworkIdentity{}, fmt.Errorf("temporary error: failed to query network retirement_mode for %s: %w", preNetworkIdentity.Key(), rmErr)
-		}
-	} else if c.pgStore != nil {
-		rmCtx, rmCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		mode, rmErr := c.ResolveNetworkRetirementMode(rmCtx, preNetworkIdentity.Key())
-		rmCancel()
-		if rmErr != nil {
-			return nil, 0, NetworkIdentity{}, fmt.Errorf("temporary error: failed to resolve network retirement_mode for %s: %w", preNetworkIdentity.Key(), rmErr)
-		}
-		effectiveRetirementMode = mode
-	} else {
-		mode, rmErr := c.ResolveNetworkRetirementMode(context.Background(), preNetworkIdentity.Key())
-		if rmErr != nil {
-			return nil, 0, NetworkIdentity{}, fmt.Errorf("temporary error: failed to resolve network retirement_mode for %s: %w", preNetworkIdentity.Key(), rmErr)
-		}
-		effectiveRetirementMode = mode
-	}
-
-	// Unsigned registration is ONLY permitted when the network is explicitly
-	// verified to be in Compatible mode AND global strict proof/authority/modern
-	// flags are all disabled. RequireModern and ModernOnly ALWAYS require
-	// cryptographic registration proof regardless of REQUIRE_REGISTRATION_PROOF.
-	allowUnsigned := len(registration.GetRegistrationSignature()) == 0 &&
-		effectiveRetirementMode == store.RetirementModeCompatible &&
-		!c.cfg.EffectiveRequireRegistrationProof() &&
-		!c.RequireAllNetworksAuthorityEnabled() &&
-		!c.NewNetworksModernOnlyEnabled()
-	if !allowUnsigned {
-		if err := verifyRegistrationProof(&registration, registrationNonce); err != nil {
-			c.recordAndCheckLegacyRejection(preNetworkIdentity.Key(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), err.Error())
-			return nil, 0, NetworkIdentity{}, err
+			// Fail closed: never proceed on DB error.
+			return nil, 0, NetworkIdentity{}, fmt.Errorf("temporary error: failed to query network retirement state for %s: %w", preNetworkIdentity.Key(), rmErr)
 		}
 	}
 
-	if effectiveRetirementMode == store.RetirementModeRequireModern || effectiveRetirementMode == store.RetirementModeModernOnly {
-		if missing := missingCapabilities(negotiatedCapabilities, requiredModernClientCapabilities); len(missing) > 0 {
-			detail := fmt.Sprintf("client upgrade required: missing required capabilities [%s]", strings.Join(missing, ", "))
-			c.recordAndCheckLegacyRejection(preNetworkIdentity.Key(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), detail)
-			return nil, 0, NetworkIdentity{}, errors.New(detail)
-		}
+	// P5-03: cryptographic registration proof and the full modern client
+	// capability set are unconditionally required for every network.
+	if err := verifyRegistrationProof(&registration, registrationNonce); err != nil {
+		c.recordAndCheckLegacyRejection(preNetworkIdentity.Key(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), err.Error())
+		return nil, 0, NetworkIdentity{}, err
+	}
+	if missing := missingCapabilities(negotiatedCapabilities, requiredModernClientCapabilities); len(missing) > 0 {
+		detail := fmt.Sprintf("client upgrade required: missing required capabilities [%s]", strings.Join(missing, ", "))
+		c.recordAndCheckLegacyRejection(preNetworkIdentity.Key(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), detail)
+		return nil, 0, NetworkIdentity{}, errors.New(detail)
 	}
 
 	if err := c.UMCheckAuthedDevice(authGroup, registration.GetDeviceId(), registration.GetDevicePubKey()); err != nil {
@@ -218,14 +162,6 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 			c.clearStaleClientStateByDeviceID(authGroup, registration.GetDeviceId())
 		}
 		return nil, 0, NetworkIdentity{}, fmt.Errorf("device %s auth check failed for group %s: %w", registration.GetDeviceId(), authGroup, err)
-	}
-	if allowUnsigned {
-		c.RecordLegacyUsage(authGroup, LegacyMetricUnsignedRegistration, store.LegacyDispositionUsed, 1)
-		log.Warnf(
-			"allowing legacy unsigned registration for device=%s group=%s (retirement_mode=compatible, require_registration_proof=false)",
-			registration.GetDeviceId(),
-			authGroup,
-		)
 	}
 	displayName := strings.TrimSpace(registration.GetName())
 	authRecord, ok := c.UMGetAuthedDevice(authGroup, registration.GetDeviceId())
@@ -362,7 +298,6 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	clientInfo.VirtualIp = virtualIP
 	clientInfo.Address = remoteAddr
 	clientInfo.DevicePubKey = append(clientInfo.DevicePubKey[:0], registration.GetDevicePubKey()...)
-	clientInfo.OnlineKxPub = append(clientInfo.OnlineKxPub[:0], registration.GetOnlineKxPub()...)
 	clientInfo.LastJoin = now
 	netInfo.UpsertClient(virtualIP, clientInfo)
 	c.nc.IPSessions.Delete(NewIpSessionKey(networkIdentity.Key(), util.Uint32ToIP(virtualIP)))
@@ -374,8 +309,7 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	registrationResp.GatewayAccessGrants = gatewayGrants
 	registrationResp.GatewayPolicyRev = gatewayPolicyRev
 	registrationResp.Epoch = uint32(netInfo.Epoch)
-	omitOnlineKxPub := effectiveRetirementMode == store.RetirementModeModernOnly
-	registrationResp.DeviceInfoList = buildDeviceInfoListWithOptions(netInfo.Clients, virtualIP, omitOnlineKxPub)
+	registrationResp.DeviceInfoList = buildDeviceInfoList(netInfo.Clients, virtualIP)
 	c.enrichDeviceInfoListExitNodesFromClients(registrationResp.DeviceInfoList, netInfo.Clients)
 	punchPolicy := c.GetNetworkPunchPolicy(networkIdentity.Key())
 	annotateDeviceInfoListPunchCoordinator(punchPolicy, clientInfo, netInfo.Clients, registrationResp.DeviceInfoList)
@@ -431,18 +365,8 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	}
 
 	// Persist member capability set & check-in timestamp, then evaluate
-	// OnDemand dynamic eligibility (auto-downgrading + waking Dormant peers
-	// if a legacy/downgraded client joined).
+	// OnDemand dynamic eligibility.
 	c.RecordClientRegistrationCapabilities(networkIdentity.Key(), registration.GetDeviceId(), negotiatedCapabilities, time.Now())
-	if !registrationResp.ManifestAuthorityEnabled {
-		c.RecordLegacyUsage(networkIdentity.Key(), LegacyMetricShadowOnlyRegistration, store.LegacyDispositionUsed, 1)
-	}
-	for _, item := range registrationResp.DeviceInfoList {
-		if len(item.GetOnlineKxPub()) > 0 {
-			c.RecordLegacyUsage(networkIdentity.Key(), LegacyMetricDynamicKxServed, store.LegacyDispositionObserved, 1)
-			break
-		}
-	}
 	effectiveOnDemand, odPolicy, _ := c.ReconcileOnDemandEligibilityOnRegistration(networkIdentity.Key())
 	registrationResp.OndemandControlEffective = effectiveOnDemand
 	registrationResp.SyncPolicyEpoch = odPolicy.SyncPolicyEpoch
@@ -762,11 +686,7 @@ func (c *Controller) HandlePullDeviceListPacketInNetwork(request *protocol.Packe
 		if strings.TrimSpace(routeNetworkKey) == "" {
 			routeNetworkKey = clientNetworkKey(client, network.Group)
 		}
-		deviceInfoList := buildDeviceInfoListWithOptions(
-			network.Clients,
-			selfIP,
-			c.GetNetworkRetirementMode(routeNetworkKey) == store.RetirementModeModernOnly,
-		)
+		deviceInfoList := buildDeviceInfoList(network.Clients, selfIP)
 		c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 		policy := c.GetNetworkPunchPolicy(routeNetworkKey)
 		annotateDeviceInfoListPunchCoordinator(policy, client, network.Clients, deviceInfoList)
@@ -862,11 +782,7 @@ func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetwork(networkKey
 			}
 			targetNetworkKey := clientNetworkKey(targetClient, network.Group)
 			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
-			deviceInfoList := buildDeviceInfoListWithOptions(
-				network.Clients,
-				targetIP,
-				c.GetNetworkRetirementMode(targetNetworkKey) == store.RetirementModeModernOnly,
-			)
+			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 			policy := c.GetNetworkPunchPolicy(targetNetworkKey)
 			annotateDeviceInfoListPunchCoordinator(policy, targetClient, network.Clients, deviceInfoList)
@@ -909,11 +825,7 @@ func (c *Controller) BuildPushDeviceListPacketsForGatewayChange() ([]*protocol.P
 			}
 			targetNetworkKey := clientNetworkKey(targetClient, network.Group)
 			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
-			deviceInfoList := buildDeviceInfoListWithOptions(
-				network.Clients,
-				targetIP,
-				c.GetNetworkRetirementMode(targetNetworkKey) == store.RetirementModeModernOnly,
-			)
+			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 			policy := c.GetNetworkPunchPolicy(targetNetworkKey)
 			annotateDeviceInfoListPunchCoordinator(policy, targetClient, network.Clients, deviceInfoList)

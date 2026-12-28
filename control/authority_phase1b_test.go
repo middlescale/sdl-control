@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/hmac"
-	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -432,7 +431,7 @@ func TestPhase1BPersistentVIPCooldownRebindAndMgmtStreamPostgres(t *testing.T) {
 		helloBytes, _ := proto.Marshal(&pb.GatewayMgmtHello{
 			GatewayId:          gwID,
 			GatewayPubKey:      priv.Public().(ed25519.PublicKey),
-			Capabilities:       []string{GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability},
+			Capabilities:       requiredModernGatewayCapabilities,
 			GatewayChannel:     ch,
 			GatewayVersion:     "0.4.1",
 			ClientNonce:        cliNonce,
@@ -457,7 +456,7 @@ func TestPhase1BPersistentVIPCooldownRebindAndMgmtStreamPostgres(t *testing.T) {
 			ServerNonce:    chal.ServerNonce,
 			ClientNonce:    cliNonce,
 			AuthUnixMs:     authMs,
-			Capabilities:   []string{GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability},
+			Capabilities:   requiredModernGatewayCapabilities,
 			GatewayChannel: ch,
 			GatewayVersion: "0.4.1",
 		})
@@ -528,7 +527,7 @@ func TestPhase1BPersistentVIPCooldownRebindAndMgmtStreamPostgres(t *testing.T) {
 		t.Fatalf("expected 0 grants before gateway revocation ack, got %d", len(grantsBeforeAck))
 	}
 
-	// Old legacy GatewayReportRequest success MUST NOT count as revocation confirmation.
+	// Old legacy GatewayReportRequest MUST be explicitly rejected and NEVER confirm revocation.
 	repReq := &pb.GatewayReportRequest{
 		GatewayId:      "gw-1",
 		Capabilities:   []string{GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability},
@@ -536,16 +535,17 @@ func TestPhase1BPersistentVIPCooldownRebindAndMgmtStreamPostgres(t *testing.T) {
 		Nonce:          bytes.Repeat([]byte{0x42}, 16),
 		GatewayChannel: gw1Ch,
 	}
-	proofBytes, _ := marshalGatewayReportProof(repReq)
-	mac := hmac.New(sha256.New, []byte(cfg.GatewayTicketSecret))
-	_, _ = mac.Write(proofBytes)
-	repReq.Signature = mac.Sum(nil)
 	repPayload, _ := proto.Marshal(repReq)
-	if _, err := ctrl.HandleGatewayReportPacket(&protocol.Packet{
-		Ver: protocol.V3, Proto: protocol.ProtocolService, AppProto: protocol.AppProtoGatewayReportRequest,
+	repAckPkt, err := ctrl.HandleGatewayReportPacket(&protocol.Packet{
+		Ver: protocol.V3, Proto: protocol.ProtocolService, AppProto: protocol.AppProtoRetiredGatewayReportRequest,
 		SrcIP: []byte{0, 0, 0, 2}, DstIP: []byte{0, 0, 0, 1}, Payload: repPayload,
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("legacy HandleGatewayReportPacket failed: %v", err)
+	}
+	var repAck pb.GatewayReportAck
+	if err := proto.Unmarshal(repAckPkt.Payload, &repAck); err != nil || repAck.Ok || !strings.Contains(repAck.Reason, "legacy_gateway_report_retired") {
+		t.Fatalf("expected legacy_gateway_report_retired ack, got ok=%v reason=%q err=%v", repAck.Ok, repAck.Reason, err)
 	}
 	grantsAfterLegacyReport, _ := ctrl.buildGatewayAccessGrantsForExistingClient("sales.ms.net", vip2, "dev-4", clientCaps)
 	if len(grantsAfterLegacyReport) != 0 {
@@ -659,22 +659,22 @@ func TestPhase1BAuthorityLookupFailureFailsClosedPostgres(t *testing.T) {
 	ctrl.ApproveGatewayNode("legacy-gw", "legacy-gw.local:29900")
 	ctrl.RegisterGatewayNodeWithTransportVersion("legacy-gw", "0.4.0", []string{"quic_stream_relay_v1"}, []*pb.GatewayChannel{legacyCh})
 
-	// 1. Network with no instance row (sql.ErrNoRows) is NOT authority-enabled -> legacy tickets allowed.
+	// 1. Network with no instance row (sql.ErrNoRows) gets ZERO grants in P5-03 (legacy HMAC tickets retired).
 	authCtx := ctrl.loadGatewayGrantAuthorityContext("sales.ms.net", "dev-1", time.Now())
-	if authCtx.lookupErr != nil || !authCtx.legacyTicketsAllowed {
-		t.Fatalf("expected unprovisioned network to allow legacy tickets without error, got %+v", authCtx)
+	if authCtx.lookupErr != nil || authCtx.authorityEnabled {
+		t.Fatalf("expected unprovisioned network to have no authority context without error, got %+v", authCtx)
 	}
-	if grants, _, _ := ctrl.buildGatewayAccessGrantsLocked("sales.ms.net", 0x0a1a0002, "dev-1", gatewayGrantBuildOptions{}); len(grants) != 1 {
-		t.Fatalf("expected 1 legacy grant for unprovisioned network, got %d", len(grants))
+	if grants, _, _ := ctrl.buildGatewayAccessGrantsLocked("sales.ms.net", 0x0a1a0002, "dev-1", gatewayGrantBuildOptions{}); len(grants) != 0 {
+		t.Fatalf("expected 0 grants for unprovisioned network (legacy HMAC tickets retired), got %d", len(grants))
 	}
 
-	// 2. Simulate DB outage by closing the pool -> MUST fail closed (no legacy fallback, no retained grant).
+	// 2. Simulate DB outage by closing the pool -> MUST fail closed (no grant).
 	if err := db.DB().Close(); err != nil {
 		t.Fatal(err)
 	}
 	errCtx := ctrl.loadGatewayGrantAuthorityContext("sales.ms.net", "dev-1", time.Now())
-	if errCtx.lookupErr == nil || errCtx.legacyTicketsAllowed {
-		t.Fatalf("expected DB failure to fail closed with legacyTicketsAllowed=false and lookupErr!=nil, got %+v", errCtx)
+	if errCtx.lookupErr == nil || errCtx.authorityEnabled {
+		t.Fatalf("expected DB failure to fail closed with lookupErr!=nil, got %+v", errCtx)
 	}
 	if grants, _, _ := ctrl.buildGatewayAccessGrantsLocked("sales.ms.net", 0x0a1a0002, "dev-1", gatewayGrantBuildOptions{retainExisting: true}); len(grants) != 0 {
 		t.Fatalf("expected 0 grants on DB lookup failure even with retainExisting=true, got %+v", grants)
@@ -762,7 +762,7 @@ func TestPhase1BRebindLookupFailureFailsClosedPostgres(t *testing.T) {
 	})
 
 	errCtx := ctrl.loadGatewayGrantAuthorityContext("sales.ms.net", "dev-1", time.Now())
-	if errCtx.lookupErr == nil || errCtx.legacyTicketsAllowed {
+	if errCtx.lookupErr == nil {
 		t.Fatalf("expected rebind lookup error to fail closed, got %+v", errCtx)
 	}
 	clientCaps := []string{GatewayTicketV2Capability, ManifestAuthorityCapability}

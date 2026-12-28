@@ -76,13 +76,10 @@ func LoadConfig(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// EffectiveRequireRegistrationProof defaults to true so unsigned registrations
-// are rejected unless explicitly relaxed for a temporary rollout window.
+// EffectiveRequireRegistrationProof always returns true in P5-03: unsigned
+// legacy client registrations are permanently retired.
 func (c *Config) EffectiveRequireRegistrationProof() bool {
-	if c == nil || c.RequireRegistrationProof == nil {
-		return true
-	}
-	return *c.RequireRegistrationProof
+	return true
 }
 
 // Validate 校验配置字段格式
@@ -90,10 +87,8 @@ func (c *Config) Validate() error {
 	if strings.TrimSpace(c.DefaultGatewayID) == "" {
 		c.DefaultGatewayID = defaultGatewayID
 	}
-	if strings.TrimSpace(c.GatewayTicketSecret) == "" &&
-		strings.TrimSpace(os.Getenv("SDL_GATEWAY_TICKET_PRIVATE_KEY")) == "" {
-		return errors.New("gateway_ticket_secret 不能为空（或配置 SDL_GATEWAY_TICKET_PRIVATE_KEY 使用 Ed25519 票据）")
-	}
+	// GatewayTicketSecret is deprecated/ignored in P5-03; Ed25519 signing roots
+	// are enforced at runtime startup (ValidateP503StartupAuthority).
 	if strings.TrimSpace(c.DNSServiceAddr) == "" {
 		c.DNSServiceAddr = "127.0.0.1:53"
 	}

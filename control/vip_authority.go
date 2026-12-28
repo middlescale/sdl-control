@@ -186,22 +186,11 @@ func (c *Controller) SetNetworkAuthorityMode(ctx context.Context, networkKey str
 	if networkKey == "" {
 		return store.NetworkAuthorityState{}, errors.New("network_key is required")
 	}
-	if !authorityEnabled || legacyTicketsAllowed {
-		gateMu := c.retirementGateLock(networkKey)
-		gateMu.Lock()
-		defer gateMu.Unlock()
-		curMode, modeErr := c.ResolveNetworkRetirementMode(ctx, networkKey)
-		if modeErr != nil {
-			return store.NetworkAuthorityState{}, fmt.Errorf("verify network retirement_mode failed: %w", modeErr)
-		}
-		if curMode == store.RetirementModeRequireModern || curMode == store.RetirementModeModernOnly {
-			if !authorityEnabled {
-				return store.NetworkAuthorityState{}, fmt.Errorf("cannot disable authority_enabled while retirement_mode=%s", curMode)
-			}
-			if legacyTicketsAllowed {
-				return store.NetworkAuthorityState{}, fmt.Errorf("cannot re-enable legacy_tickets_allowed while retirement_mode=%s", curMode)
-			}
-		}
+	if !authorityEnabled {
+		return store.NetworkAuthorityState{}, errors.New("authority_enabled cannot be disabled: legacy non-authority mode is retired (P5-03)")
+	}
+	if legacyTicketsAllowed {
+		return store.NetworkAuthorityState{}, errors.New("legacy_tickets_allowed cannot be enabled: HMAC gateway tickets are retired (P5-03)")
 	}
 	if authorityEnabled {
 		if c.authorityKeys == nil || !c.authorityKeys.ticket.ready() || !c.authorityKeys.gwAuth.ready() || !c.authorityKeys.revocation.ready() {

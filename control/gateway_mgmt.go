@@ -543,16 +543,14 @@ func (c *Controller) HandleGatewayMgmtAuthPacket(
 		}), nil, nil
 	}
 
-	if c.RequireModernGatewayCapabilitiesEnabled() {
-		if missing := missingGatewayCapabilitiesForChannel(pending.capabilities, pending.channel); len(missing) > 0 {
-			rejectReason := fmt.Sprintf("gateway_upgrade_required: missing capabilities [%s]", strings.Join(missing, ", "))
-			c.recordAndCheckLegacyRejection("__gateway__:"+pending.gatewayID, LegacyMetricCapabilityRejected, nil, pending.gatewayID, rejectReason)
-			return c.buildGatewayMgmtWelcomePacket(pkt, &pb.GatewayMgmtWelcome{
-				Ok:        false,
-				Reason:    rejectReason,
-				GatewayId: pending.gatewayID,
-			}), nil, nil
-		}
+	if missing := missingGatewayCapabilitiesForChannel(pending.capabilities, pending.channel); len(missing) > 0 {
+		rejectReason := fmt.Sprintf("gateway_upgrade_required: missing capabilities [%s]", strings.Join(missing, ", "))
+		c.recordAndCheckLegacyRejection("__gateway__:"+pending.gatewayID, LegacyMetricCapabilityRejected, nil, pending.gatewayID, rejectReason)
+		return c.buildGatewayMgmtWelcomePacket(pkt, &pb.GatewayMgmtWelcome{
+			Ok:        false,
+			Reason:    rejectReason,
+			GatewayId: pending.gatewayID,
+		}), nil, nil
 	}
 
 	issuer := c.effectiveAuthorityIssuer()
@@ -708,34 +706,16 @@ func (c *Controller) HandleGatewayMgmtHeartbeatPacket(
 	var latestSeq uint64
 	var followups []*protocol.Packet
 	gwRunID := strings.TrimSpace(req.GetGatewayRunId())
-	finalReportAcked := false
+	// P5-03 30-day rollback wire compatibility: keep GatewayMgmtHeartbeat fields
+	// 8..12 and GatewayMgmtHeartbeatAck fields 6..7 wire-compatible (echoing
+	// gateway_run_id + final_report_acked=true on final_report), while tracking
+	// Gateway legacy HMAC ticket rejections in-process only without writing new
+	// migration audit DB rows.
+	if gwRunID != "" && req.GetLegacyHmacTicketsRejectedTotal() > 0 {
+		c.recordGatewayLegacyRejectedInMemory(state.GatewayID, gwRunID, int64(req.GetLegacyHmacTicketsRejectedTotal()))
+	}
+	finalReportAcked := req.GetFinalReport() && gwRunID != ""
 	if c.pgStore != nil && issuer != "" {
-		if gwRunID != "" {
-			gapThreshold := defaultLegacyAuditDowntimeGap
-			if c.legacyAudit != nil && c.legacyAudit.gapThreshold > 0 {
-				gapThreshold = c.legacyAudit.gapThreshold
-			}
-			telNow := now
-			if c.legacyAudit != nil {
-				telNow = c.legacyAudit.now()
-			}
-			if _, telErr := c.pgStore.RecordGatewayLegacyTelemetry(
-				ctx,
-				issuer,
-				state.GatewayID,
-				gwRunID,
-				int64(req.GetLegacyHmacTicketsAcceptedTotal()),
-				int64(req.GetLegacyHmacTicketsRejectedTotal()),
-				int(req.GetLegacyScopeActiveSessions()),
-				req.GetFinalReport(),
-				telNow,
-				gapThreshold,
-			); telErr != nil {
-				log.Warnf("record gateway legacy telemetry failed gateway=%s run_id=%s: %v", state.GatewayID, gwRunID, telErr)
-			} else if req.GetFinalReport() {
-				finalReportAcked = true
-			}
-		}
 		_, latestSeq, _ = c.pgStore.GetRevocationBounds(ctx, issuer)
 		if req.GetAckedRevocationSeq() < latestSeq {
 			cur, _ := c.pgStore.GetGatewayRevocationCursor(ctx, issuer, state.GatewayID)

@@ -404,6 +404,20 @@ func registerTestDeviceDirect(t *testing.T, ctrl *control.Controller, deviceID, 
 	if err != nil {
 		t.Fatalf("ResolveUDPAddr failed: %v", err)
 	}
+	modernCaps := []string{
+		"udp_endpoint_report_v1",
+		"gateway_udp_v2",
+		control.ManifestShadowCapability,
+		control.ManifestAuthorityCapability,
+		control.GatewayTicketV2Capability,
+		control.OfflineColdStartCapability,
+		control.PeerHandshakeNoiseXXCapability,
+		control.NoiseOnlyPeerCryptoCapability,
+		control.HRWRendezvousCapability,
+		control.PeerPunchCoordCapability,
+		control.PeerManifestSyncCapability,
+		control.OnDemandControlCapability,
+	}
 	hsReq := &protocol.Packet{
 		Ver:       protocol.V3,
 		Proto:     protocol.ProtocolService,
@@ -412,7 +426,7 @@ func registerTestDeviceDirect(t *testing.T, ctrl *control.Controller, deviceID, 
 		TTL:       protocol.MAX_TTL,
 		SrcIP:     net.IPv4zero,
 		DstIP:     net.IPv4(10, 26, 0, 1),
-		Payload:   mustMarshalProto(t, &pb.HandshakeRequest{Version: "test", Capabilities: []string{"udp_endpoint_report_v1"}}),
+		Payload:   mustMarshalProto(t, &pb.HandshakeRequest{Version: "test", Capabilities: modernCaps}),
 	}
 	hsRespPkt, err := ctrl.HandleHandshakePacket(hsReq)
 	if err != nil {
@@ -612,11 +626,25 @@ func TestServeControlSessionRejectsCrossClientSpoofedSrcIP(t *testing.T) {
 	}
 
 	dstIP := net.IPv4(10, 26, 0, 1)
+	modernCaps := []string{
+		"udp_endpoint_report_v1",
+		"gateway_udp_v2",
+		control.ManifestShadowCapability,
+		control.ManifestAuthorityCapability,
+		control.GatewayTicketV2Capability,
+		control.OfflineColdStartCapability,
+		control.PeerHandshakeNoiseXXCapability,
+		control.NoiseOnlyPeerCryptoCapability,
+		control.HRWRendezvousCapability,
+		control.PeerPunchCoordCapability,
+		control.PeerManifestSyncCapability,
+		control.OnDemandControlCapability,
+	}
 	// 1. Handshake
 	writePkt(&protocol.Packet{
 		Ver: protocol.V3, Proto: protocol.ProtocolService, AppProto: protocol.AppProtoHandshakeRequest,
 		SourceTTL: protocol.MAX_TTL, TTL: protocol.MAX_TTL, SrcIP: net.IPv4zero, DstIP: dstIP,
-		Payload: mustMarshalProto(t, &pb.HandshakeRequest{Version: "test", Capabilities: []string{"udp_endpoint_report_v1"}}),
+		Payload: mustMarshalProto(t, &pb.HandshakeRequest{Version: "test", Capabilities: modernCaps}),
 	})
 	hsRespPkt := readPkt()
 	var hsResp pb.HandshakeResponse
@@ -750,10 +778,24 @@ func TestServeControlSessionRevokesExistingConnectionOnDeviceDelete(t *testing.T
 	}
 
 	dstIP := net.IPv4(10, 26, 0, 1)
+	modernCaps := []string{
+		"udp_endpoint_report_v1",
+		"gateway_udp_v2",
+		control.ManifestShadowCapability,
+		control.ManifestAuthorityCapability,
+		control.GatewayTicketV2Capability,
+		control.OfflineColdStartCapability,
+		control.PeerHandshakeNoiseXXCapability,
+		control.NoiseOnlyPeerCryptoCapability,
+		control.HRWRendezvousCapability,
+		control.PeerPunchCoordCapability,
+		control.PeerManifestSyncCapability,
+		control.OnDemandControlCapability,
+	}
 	writePkt(&protocol.Packet{
 		Ver: protocol.V3, Proto: protocol.ProtocolService, AppProto: protocol.AppProtoHandshakeRequest,
 		SourceTTL: protocol.MAX_TTL, TTL: protocol.MAX_TTL, SrcIP: net.IPv4zero, DstIP: dstIP,
-		Payload: mustMarshalProto(t, &pb.HandshakeRequest{Version: "test", Capabilities: []string{"udp_endpoint_report_v1"}}),
+		Payload: mustMarshalProto(t, &pb.HandshakeRequest{Version: "test", Capabilities: modernCaps}),
 	})
 	var hsResp pb.HandshakeResponse
 	if err := proto.Unmarshal(readPkt().Payload, &hsResp); err != nil {
@@ -789,6 +831,25 @@ func TestServeControlSessionRevokesExistingConnectionOnDeviceDelete(t *testing.T
 	})
 	if pong := readPkt(); pong.Proto != protocol.ProtocolControl || protocol.ControlProtocol(pong.AppProto) != protocol.ControlPong {
 		t.Fatalf("expected ControlPong before revocation, got proto=%d app=%d", pong.Proto, pong.AppProto)
+	}
+
+	// Retired PunchRequest (AppProto 10) must be silently dropped and counted without emitting any response.
+	beforeDrop := ctrl.LegacyRejectedCount(control.LegacyMetricRetiredPunchPacketDropped)
+	writePkt(&protocol.Packet{
+		Ver: protocol.V3, Proto: protocol.ProtocolService, AppProto: protocol.AppProtoRetiredPunchRequest,
+		SourceTTL: protocol.MAX_TTL, TTL: protocol.MAX_TTL, SrcIP: devIP, DstIP: dstIP,
+		Payload: mustMarshalProto(t, &pb.PunchRequest{SessionId: 1, Attempt: 1}),
+	})
+	writePkt(&protocol.Packet{
+		Ver: protocol.V3, Proto: protocol.ProtocolControl, AppProto: protocol.AppProtocol(protocol.ControlPing),
+		SourceTTL: protocol.MAX_TTL, TTL: protocol.MAX_TTL, SrcIP: devIP, DstIP: dstIP,
+		Payload: protocol.BuildPingPayload(7, 1),
+	})
+	if pong := readPkt(); pong.Proto != protocol.ProtocolControl || protocol.ControlProtocol(pong.AppProto) != protocol.ControlPong {
+		t.Fatalf("expected immediate ControlPong after dropped retired PunchRequest, got proto=%d app=%d", pong.Proto, pong.AppProto)
+	}
+	if afterDrop := ctrl.LegacyRejectedCount(control.LegacyMetricRetiredPunchPacketDropped); afterDrop != beforeDrop+1 {
+		t.Fatalf("expected retired_punch_packet_dropped to increment by 1 (before=%d after=%d)", beforeDrop, afterDrop)
 	}
 
 	// Revoke device while connection stays open.

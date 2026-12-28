@@ -82,10 +82,11 @@ func main() {
 		log.Infof("database schema migrations applied through %s", requiredControlVersion)
 		return
 	}
-	if pgStore != nil {
-		if err := pgStore.RequireMigration(requiredControlVersion); err != nil {
-			log.Fatalf("database schema check failed: %v", err)
-		}
+	if pgStore == nil {
+		log.Fatal("DATABASE_URL/database_url is required in P5-03 (legacy non-PostgreSQL mode is retired)")
+	}
+	if err := pgStore.RequireMigration(requiredControlVersion); err != nil {
+		log.Fatalf("database schema check failed: %v", err)
 	}
 
 	listenAddr := firstNonEmpty(os.Getenv("LISTEN_ADDR"), cfg.ListenAddr)
@@ -110,10 +111,12 @@ func main() {
 		if err != nil {
 			log.Fatalf("invalid REQUIRE_REGISTRATION_PROOF value: %v", err)
 		}
-		cfg.RequireRegistrationProof = &parsed
+		if !parsed {
+			log.Warn("REQUIRE_REGISTRATION_PROOF=false is retired and ignored in P5-03; cryptographic registration proof is always required")
+		}
 	}
-	if !cfg.EffectiveRequireRegistrationProof() {
-		log.Warn("REQUIRE_REGISTRATION_PROOF=false: allowing legacy unsigned client registrations during rollout")
+	if strings.TrimSpace(cfg.GatewayTicketSecret) != "" {
+		log.Warn("gateway_ticket_secret is retired and ignored in P5-03; Ed25519 gateway ticket keys are required")
 	}
 
 	var tlsConfig *tls.Config
@@ -187,9 +190,9 @@ func main() {
 	if err != nil {
 		log.Fatalf("create controller failed: %v", err)
 	}
-	// Run ctrl.Stop() via defer AFTER pgStore.Close() was deferred so graceful
-	// shutdown synchronously flushes legacy audit clean_shutdown=TRUE before
-	// closing PostgreSQL or exiting main().
+	if err := ctrl.ValidateP503StartupAuthority(); err != nil {
+		log.Fatalf("P5-03 authority startup check failed: %v", err)
+	}
 	defer ctrl.Stop()
 	ctrl.StartManifestRenewalScanner(ctx)
 

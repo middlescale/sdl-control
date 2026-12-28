@@ -2,7 +2,6 @@ package control
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"net"
@@ -177,32 +176,25 @@ func normalizeRetirementMode(mode string) (string, bool) {
 }
 
 func (c *Controller) NewNetworksModernOnlyEnabled() bool {
-	return envBool("SDL_NEW_NETWORKS_MODERN_ONLY") || envBool("SDL_REQUIRE_ALL_NETWORKS_AUTHORITY")
+	return true
 }
 
 func (c *Controller) RetireLegacyGatewayReportEnabled() bool {
-	return envBool("SDL_RETIRE_LEGACY_GATEWAY_REPORT")
+	return true
 }
 
 func (c *Controller) RequireAllNetworksAuthorityEnabled() bool {
-	return envBool("SDL_REQUIRE_ALL_NETWORKS_AUTHORITY")
+	return true
 }
 
 func (c *Controller) newNetworkInitPolicy() store.NetworkInstanceInitPolicy {
 	return store.NetworkInstanceInitPolicy{
-		ModernOnly: c.NewNetworksModernOnlyEnabled(),
+		ModernOnly: true,
 	}
 }
 
-// RequireModernGatewayCapabilitiesEnabled returns true when the global
-// Gateway strict gate (SDL_RETIRE_LEGACY_GATEWAY_REPORT) is active. Gateways
-// are shared cluster-wide, so a single pilot network entering RequireModern or
-// ModernOnly must not prematurely reject shared Gateways before global rollout.
 func (c *Controller) RequireModernGatewayCapabilitiesEnabled() bool {
-	if c == nil {
-		return false
-	}
-	return c.RetireLegacyGatewayReportEnabled()
+	return true
 }
 
 func missingGatewayCapabilitiesForChannel(caps []string, ch *pb.GatewayChannel) []string {
@@ -235,91 +227,18 @@ func (c *Controller) WarmupNetworkRetirementModes(ctx context.Context) {
 	}
 }
 
-// ResolveNetworkRetirementMode strictly queries the authoritative retirement_mode
-// for networkKey and fails closed on any database or schema error. It returns
-// RetirementModeCompatible ONLY when no Postgres store is enabled, the network
-// row is explicitly absent (sql.ErrNoRows), or the persisted mode is literally
-// "compatible".
-func (c *Controller) ResolveNetworkRetirementMode(ctx context.Context, networkKey string) (string, error) {
-	networkKey = strings.TrimSpace(networkKey)
-	if c == nil || networkKey == "" {
+// ResolveNetworkRetirementMode returns modern_only unconditionally in P5-03:
+// the mutable RetirementMode state machine is retired and fixed to modern_only.
+func (c *Controller) ResolveNetworkRetirementMode(_ context.Context, networkKey string) (string, error) {
+	if c == nil || strings.TrimSpace(networkKey) == "" {
 		return "", errors.New("network_key is required")
 	}
-	if c.pgStore == nil {
-		c.retirementModeMu.RLock()
-		cached, ok := c.retirementModes[networkKey]
-		c.retirementModeMu.RUnlock()
-		if ok {
-			mode, valid := normalizeRetirementMode(cached.RetirementMode)
-			if !valid {
-				return "", fmt.Errorf("invalid cached retirement_mode %q for network %s", cached.RetirementMode, networkKey)
-			}
-			return mode, nil
-		}
-		return store.RetirementModeCompatible, nil
-	}
-	issuer := c.effectiveAuthorityIssuer()
-	if issuer == "" {
-		return "", errors.New("manifest issuer is not configured")
-	}
-	st, err := c.pgStore.GetNetworkRetirementState(ctx, issuer, networkKey)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return store.RetirementModeCompatible, nil
-		}
-		return "", fmt.Errorf("query network retirement_mode for %s: %w", networkKey, err)
-	}
-	mode, valid := normalizeRetirementMode(st.RetirementMode)
-	if !valid {
-		return "", fmt.Errorf("invalid persisted retirement_mode %q for network %s", st.RetirementMode, networkKey)
-	}
-	c.cacheNetworkRetirementState(st)
-	return mode, nil
+	return store.RetirementModeModernOnly, nil
 }
 
-// GetNetworkRetirementMode returns the cached/persisted retirement_mode for
-// non-erroring read paths (e.g. device-list shaping or PunchStart suppression).
-// It NEVER silently downgrades an unknown or DB-errored state to Compatible:
-// if a Postgres lookup fails on a cache miss, it fails closed to ModernOnly
-// without poisoning the cache.
-func (c *Controller) GetNetworkRetirementMode(networkKey string) string {
-	networkKey = strings.TrimSpace(networkKey)
-	if c == nil || networkKey == "" {
-		return store.RetirementModeCompatible
-	}
-	c.retirementModeMu.RLock()
-	cached, ok := c.retirementModes[networkKey]
-	c.retirementModeMu.RUnlock()
-	if ok {
-		if mode, valid := normalizeRetirementMode(cached.RetirementMode); valid {
-			return mode
-		}
-		return store.RetirementModeModernOnly
-	}
-	if c.pgStore != nil {
-		issuer := c.effectiveAuthorityIssuer()
-		if issuer == "" {
-			return store.RetirementModeModernOnly
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-		st, err := c.pgStore.GetNetworkRetirementState(ctx, issuer, networkKey)
-		cancel()
-		if err == nil {
-			mode, valid := normalizeRetirementMode(st.RetirementMode)
-			if !valid {
-				log.Warnf("invalid persisted retirement_mode %q for network=%s; failing closed to modern_only", st.RetirementMode, networkKey)
-				return store.RetirementModeModernOnly
-			}
-			c.cacheNetworkRetirementState(st)
-			return mode
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			return store.RetirementModeCompatible
-		}
-		log.Warnf("read network retirement_mode failed network=%s err=%v; failing closed to modern_only", networkKey, err)
-		return store.RetirementModeModernOnly
-	}
-	return store.RetirementModeCompatible
+// GetNetworkRetirementMode returns modern_only unconditionally in P5-03.
+func (c *Controller) GetNetworkRetirementMode(_ string) string {
+	return store.RetirementModeModernOnly
 }
 
 // cacheNetworkRetirementState updates the in-memory cache while preventing
@@ -705,201 +624,21 @@ func (c *Controller) scanNonCompliantNetworkMembers(ctx context.Context, network
 	return out, nil
 }
 
+// SetNetworkRetirementMode is permanently retired in P5-03: all networks run
+// in fixed modern_only mode and runtime downgrade transitions are disabled.
 func (c *Controller) SetNetworkRetirementMode(
-	ctx context.Context,
+	_ context.Context,
 	networkKey string,
-	targetModeRaw string,
-	evictNonCompliant bool,
+	_ string,
+	_ bool,
 ) (NetworkRetirementModeStatus, []EvictedOnlineSession, error) {
 	networkKey = strings.TrimSpace(networkKey)
-	if networkKey == "" {
-		return NetworkRetirementModeStatus{}, nil, errors.New("network_key is required")
-	}
-	targetMode, ok := normalizeRetirementMode(targetModeRaw)
-	if !ok {
-		return NetworkRetirementModeStatus{}, nil, fmt.Errorf("invalid retirement_mode %q (expected compatible, require_modern, or modern_only)", targetModeRaw)
-	}
-	if c.pgStore == nil {
-		return NetworkRetirementModeStatus{}, nil, errors.New("retirement mode management requires DATABASE_URL")
-	}
-	issuer := c.effectiveAuthorityIssuer()
-	if issuer == "" {
-		return NetworkRetirementModeStatus{}, nil, errors.New("manifest issuer is not configured")
-	}
-
-	// Serialize mode transitions against concurrent registrations and admin
-	// prerequisite mutations for this network.
-	gateMu := c.retirementGateLock(networkKey)
-	gateMu.Lock()
-	defer gateMu.Unlock()
-
-	current, err := c.pgStore.GetNetworkRetirementState(ctx, issuer, networkKey)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return NetworkRetirementModeStatus{}, nil, fmt.Errorf("network %s is not provisioned", networkKey)
-		}
-		return NetworkRetirementModeStatus{}, nil, fmt.Errorf("read network retirement state: %w", err)
-	}
-	curMode, valid := normalizeRetirementMode(current.RetirementMode)
-	if !valid {
-		return NetworkRetirementModeStatus{NetworkRetirementState: current}, nil,
-			fmt.Errorf("invalid persisted retirement_mode %q for network %s", current.RetirementMode, networkKey)
-	}
-	if curMode == targetMode {
-		c.cacheNetworkRetirementState(current)
-		odPolicy := c.GetNetworkOnDemandPolicy(networkKey)
-		return NetworkRetirementModeStatus{
-			NetworkRetirementState: current,
-			SyncPolicyEpoch:        odPolicy.SyncPolicyEpoch,
-		}, nil, nil
-	}
-
-	// Stock migration rule: NEVER allow jumping directly from compatible -> modern_only.
-	if curMode == store.RetirementModeCompatible && targetMode == store.RetirementModeModernOnly {
-		return NetworkRetirementModeStatus{NetworkRetirementState: current}, nil,
-			errors.New("invalid retirement_mode transition: cannot jump directly from compatible to modern_only; transition through require_modern first")
-	}
-
-	// Prerequisites for RequireModern and ModernOnly.
-	if targetMode == store.RetirementModeRequireModern || targetMode == store.RetirementModeModernOnly {
-		if !current.AuthorityEnabled {
-			return NetworkRetirementModeStatus{NetworkRetirementState: current}, nil,
-				fmt.Errorf("cannot enter %s: authority_enabled must be true first", targetMode)
-		}
-		if current.LegacyTicketsAllowed {
-			return NetworkRetirementModeStatus{NetworkRetirementState: current}, nil,
-				fmt.Errorf("cannot enter %s: legacy_tickets_allowed must be false first", targetMode)
-		}
-		if !current.AutonomousPunchEnabled {
-			return NetworkRetirementModeStatus{NetworkRetirementState: current}, nil,
-				fmt.Errorf("cannot enter %s: autonomous_punch_enabled must be true first", targetMode)
-		}
-	}
-
-	var evictedIDs []string
-	var evictedSessions []EvictedOnlineSession
-	if targetMode == store.RetirementModeModernOnly {
-		blocking, scanErr := c.scanNonCompliantNetworkMembers(ctx, networkKey)
-		if scanErr != nil {
-			return NetworkRetirementModeStatus{NetworkRetirementState: current}, nil, scanErr
-		}
-		if len(blocking) > 0 {
-			if !evictNonCompliant {
-				return NetworkRetirementModeStatus{
-						NetworkRetirementState: current,
-						BlockingDevices:        blocking,
-					}, nil, fmt.Errorf(
-						"cannot enter modern_only for %s: %d active/dormant member(s) missing required modern capabilities (use --evict-noncompliant or upgrade/revoke them first)",
-						networkKey,
-						len(blocking),
-					)
-			}
-			// Locate online sessions to disconnect + revoke each non-compliant device.
-			blockingSet := make(map[string]struct{}, len(blocking))
-			for _, b := range blocking {
-				blockingSet[b.DeviceID] = struct{}{}
-			}
-			c.nc.forEachVirtualNetworkRead(networkKey, func(_ string, network *NetworkInfo) bool {
-				for vip, cl := range network.Clients {
-					if _, match := blockingSet[cl.DeviceId]; match && cl.ControlOnline {
-						evictedSessions = append(evictedSessions, EvictedOnlineSession{
-							NetworkKey: networkKey,
-							VirtualIP:  vip,
-							DeviceID:   cl.DeviceId,
-						})
-					}
-				}
-				return false
-			})
-			for _, dev := range c.um.ListAuthedDevices() {
-				if _, match := blockingSet[dev.DeviceID]; !match {
-					continue
-				}
-				if NewNetworkIdentity(dev.GroupName, dev.UserID).Key() != networkKey {
-					continue
-				}
-				if _, delErr := c.DeleteAuthedDevice(dev.UserID, dev.GroupName, dev.DeviceID); delErr != nil {
-					return NetworkRetirementModeStatus{
-						NetworkRetirementState: current,
-						BlockingDevices:        blocking,
-					}, evictedSessions, fmt.Errorf("evict non-compliant device %s failed: %w", dev.DeviceID, delErr)
-				}
-				evictedIDs = append(evictedIDs, dev.DeviceID)
-			}
-			// Synchronously reconcile um_network_members (retiring evicted
-			// bindings) and publish the updated signed Manifest BEFORE
-			// re-scanning for remaining non-compliant members.
-			if _, pubErr := c.PublishShadowManifest(ctx, networkKey, false); pubErr != nil {
-				return NetworkRetirementModeStatus{
-					NetworkRetirementState: current,
-					BlockingDevices:        blocking,
-					EvictedDevices:         evictedIDs,
-				}, evictedSessions, fmt.Errorf("publish manifest after evicting non-compliant members failed: %w", pubErr)
-			}
-			// Re-verify no non-compliant member remains after eviction.
-			remaining, remErr := c.scanNonCompliantNetworkMembers(ctx, networkKey)
-			if remErr != nil {
-				return NetworkRetirementModeStatus{
-					NetworkRetirementState: current,
-					EvictedDevices:         evictedIDs,
-				}, evictedSessions, remErr
-			}
-			if len(remaining) > 0 {
-				return NetworkRetirementModeStatus{
-					NetworkRetirementState: current,
-					BlockingDevices:        remaining,
-					EvictedDevices:         evictedIDs,
-				}, evictedSessions, fmt.Errorf("cannot enter modern_only for %s: %d non-compliant member(s) still remain after eviction", networkKey, len(remaining))
-			}
-			c.NotifyShadowAuthorityChanged(networkKey)
-		}
-	}
-
-	if c.beforeRetirementModeUpdateHook != nil {
-		c.beforeRetirementModeUpdateHook()
-	}
-
-	now := c.legacyAudit.now()
-	updated, syncEpoch, err := c.pgStore.SetNetworkRetirementMode(
-		ctx,
-		issuer,
-		networkKey,
-		current.NetworkInstanceID,
-		curMode,
-		current.SyncPolicyEpoch,
-		targetMode,
-		now,
-	)
-	if err != nil {
-		return NetworkRetirementModeStatus{}, evictedSessions, fmt.Errorf("persist retirement_mode=%s: %w", targetMode, err)
-	}
-	c.cacheNetworkRetirementState(updated)
-
-	// Sync in-memory OnDemand policy epoch & push policy wakeup hint so Dormant
-	// members immediately re-check with Control.
-	odPolicy := c.GetNetworkOnDemandPolicy(networkKey)
-	if updated.Issuer != "" {
-		odPolicy.Issuer = updated.Issuer
-	}
-	if updated.NetworkInstanceID != "" {
-		odPolicy.NetworkInstanceID = updated.NetworkInstanceID
-	}
-	if syncEpoch > odPolicy.SyncPolicyEpoch {
-		odPolicy.SyncPolicyEpoch = syncEpoch
-	}
-	odPolicy.AuthorityEnabled = updated.AuthorityEnabled
-	odPolicy.AutonomousPunchEnabled = updated.AutonomousPunchEnabled
-	odPolicy.OnDemandControlEnabled = updated.OnDemandControlEnabled
-	c.cacheNetworkOnDemandPolicy(odPolicy)
-	c.PushPolicyWakeupHintToConnectedGateways(networkKey, odPolicy)
-
-	log.Infof("network retirement_mode updated network=%s from=%s to=%s sync_policy_epoch=%d evicted=%d",
-		networkKey, curMode, targetMode, syncEpoch, len(evictedIDs))
 	return NetworkRetirementModeStatus{
-		NetworkRetirementState: updated,
-		SyncPolicyEpoch:        syncEpoch,
-		EvictedDevices:         evictedIDs,
-	}, evictedSessions, nil
+		NetworkRetirementState: store.NetworkRetirementState{
+			NetworkKey:     networkKey,
+			RetirementMode: store.RetirementModeModernOnly,
+		},
+	}, nil, errors.New("retirement_mode is permanently fixed to modern_only in P5-03; set-retirement-mode is retired")
 }
 
 func legacyRejectionKey(metricKind string, remoteAddr net.Addr, deviceID string) string {
@@ -929,7 +668,9 @@ func (c *Controller) clearLegacyRejectionLimit(metricKind string, remoteAddr net
 }
 
 func (c *Controller) recordAndCheckLegacyRejection(networkKey, metricKind string, remoteAddr net.Addr, deviceID, detail string) bool {
-	c.RecordLegacyUsage(networkKey, metricKind, store.LegacyDispositionRejected, 1)
+	if c != nil && c.legacyAudit != nil {
+		c.legacyAudit.recordRejected(networkKey, metricKind, 1)
+	}
 	host := ""
 	if remoteAddr != nil {
 		if h, _, err := net.SplitHostPort(remoteAddr.String()); err == nil {

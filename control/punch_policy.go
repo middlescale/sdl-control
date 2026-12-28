@@ -24,7 +24,7 @@ const (
 func defaultNetworkPunchPolicy(networkKey string) store.NetworkPunchPolicy {
 	return store.NetworkPunchPolicy{
 		NetworkKey:             strings.TrimSpace(networkKey),
-		AutonomousPunchEnabled: false,
+		AutonomousPunchEnabled: true,
 		PunchPolicyEpoch:       1,
 	}
 }
@@ -88,16 +88,7 @@ func (c *Controller) SetNetworkAutonomousPunch(ctx context.Context, networkKey s
 		return store.NetworkPunchPolicy{}, errors.New("network_key is required")
 	}
 	if !enabled {
-		gateMu := c.retirementGateLock(networkKey)
-		gateMu.Lock()
-		defer gateMu.Unlock()
-		curMode, modeErr := c.ResolveNetworkRetirementMode(ctx, networkKey)
-		if modeErr != nil {
-			return store.NetworkPunchPolicy{}, fmt.Errorf("verify network retirement_mode failed: %w", modeErr)
-		}
-		if curMode == store.RetirementModeRequireModern || curMode == store.RetirementModeModernOnly {
-			return store.NetworkPunchPolicy{}, fmt.Errorf("cannot disable autonomous_punch_enabled while retirement_mode=%s (roll back retirement_mode to compatible first)", curMode)
-		}
+		return store.NetworkPunchPolicy{}, errors.New("autonomous_punch_enabled cannot be disabled: Control punch coordinator is retired (P5-03)")
 	}
 	if c.pgStore != nil {
 		issuer := c.effectiveAuthorityIssuer()
@@ -166,20 +157,12 @@ func (c *Controller) nextClientPunchScheduleSeq(networkKey string, virtualIP uin
 	return next
 }
 
-func resolveDefaultPunchCoordinator(policy store.NetworkPunchPolicy, receiver ClientInfo) pb.PunchCoordinatorMode {
-	if policy.AutonomousPunchEnabled && hasCapability(receiver.Capabilities, PeerPunchCoordCapability) {
-		return pb.PunchCoordinatorMode_PUNCH_COORDINATOR_PEER
-	}
-	return pb.PunchCoordinatorMode_PUNCH_COORDINATOR_CONTROL
+func resolveDefaultPunchCoordinator(_ store.NetworkPunchPolicy, _ ClientInfo) pb.PunchCoordinatorMode {
+	return pb.PunchCoordinatorMode_PUNCH_COORDINATOR_PEER
 }
 
-func resolvePairPunchCoordinator(policy store.NetworkPunchPolicy, receiver, peer ClientInfo) pb.PunchCoordinatorMode {
-	if policy.AutonomousPunchEnabled &&
-		hasCapability(receiver.Capabilities, PeerPunchCoordCapability) &&
-		hasCapability(peer.Capabilities, PeerPunchCoordCapability) {
-		return pb.PunchCoordinatorMode_PUNCH_COORDINATOR_PEER
-	}
-	return pb.PunchCoordinatorMode_PUNCH_COORDINATOR_CONTROL
+func resolvePairPunchCoordinator(_ store.NetworkPunchPolicy, _, _ ClientInfo) pb.PunchCoordinatorMode {
+	return pb.PunchCoordinatorMode_PUNCH_COORDINATOR_PEER
 }
 
 func annotateDeviceInfoListPunchCoordinator(
@@ -192,11 +175,7 @@ func annotateDeviceInfoListPunchCoordinator(
 		if item == nil {
 			continue
 		}
-		peer, ok := clients[item.GetVirtualIp()]
-		if !ok {
-			item.PunchCoordinator = pb.PunchCoordinatorMode_PUNCH_COORDINATOR_CONTROL
-			continue
-		}
+		peer := clients[item.GetVirtualIp()]
 		item.PunchCoordinator = resolvePairPunchCoordinator(policy, receiver, peer)
 	}
 }
@@ -218,11 +197,7 @@ func (c *Controller) BuildPushDeviceListPacketsForNetwork(networkKey string) ([]
 			}
 			targetNetworkKey := clientNetworkKey(targetClient, network.Group)
 			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
-			deviceInfoList := buildDeviceInfoListWithOptions(
-				network.Clients,
-				targetIP,
-				c.GetNetworkRetirementMode(targetNetworkKey) == store.RetirementModeModernOnly,
-			)
+			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 			policy := c.GetNetworkPunchPolicy(targetNetworkKey)
 			annotateDeviceInfoListPunchCoordinator(policy, targetClient, network.Clients, deviceInfoList)
