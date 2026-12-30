@@ -25,36 +25,35 @@ const (
 )
 
 type adminRequest struct {
-	Action       string   `json:"action"`
-	Name         string   `json:"name,omitempty"`
-	Domain       string   `json:"domain,omitempty"`
-	GatewayID    string   `json:"gateway_id,omitempty"`
-	Endpoint     string   `json:"endpoint,omitempty"`
-	Capabilities []string `json:"capabilities,omitempty"`
-	Sections     []string `json:"sections,omitempty"`
-	UserID       string   `json:"user_id,omitempty"`
-	IDFilter     string   `json:"id_filter,omitempty"`
-	NameFilter   string   `json:"name_filter,omitempty"`
-	Group        string   `json:"group,omitempty"`
-	DeviceID     string   `json:"device_id,omitempty"`
-	All          bool     `json:"all,omitempty"`
-	TTLSeconds   int64    `json:"ttl_seconds,omitempty"`
-	TimeoutSec   int64    `json:"timeout_sec,omitempty"`
-	DurationSec  int64    `json:"duration_sec,omitempty"`
-	NetworkKey   string   `json:"network_key,omitempty"`
-	InstanceID   string   `json:"network_instance_id,omitempty"`
-	VirtualIP    string   `json:"virtual_ip,omitempty"`
-	DevicePubKey string   `json:"device_pub_key,omitempty"`
-	ForceRenew         bool     `json:"force_renew,omitempty"`
-	Enabled            *bool    `json:"enabled,omitempty"`
-	AllowLegacyTickets  *bool  `json:"allow_legacy_tickets,omitempty"`
-	MinRetainedSeq      uint64 `json:"min_retained_seq,omitempty"`
-	SyncMinIntervalSecs uint32 `json:"sync_min_interval_secs,omitempty"`
-	SyncMaxIntervalSecs uint32 `json:"sync_max_interval_secs,omitempty"`
-	ManifestTTLSeconds  int64  `json:"manifest_ttl_seconds,omitempty"`
-	WindowHours         int    `json:"window_hours,omitempty"`
-	RetirementMode      string `json:"retirement_mode,omitempty"`
-	EvictNonCompliant   bool   `json:"evict_noncompliant,omitempty"`
+	Action              string   `json:"action"`
+	Name                string   `json:"name,omitempty"`
+	Domain              string   `json:"domain,omitempty"`
+	GatewayID           string   `json:"gateway_id,omitempty"`
+	Endpoint            string   `json:"endpoint,omitempty"`
+	Capabilities        []string `json:"capabilities,omitempty"`
+	Sections            []string `json:"sections,omitempty"`
+	UserID              string   `json:"user_id,omitempty"`
+	IDFilter            string   `json:"id_filter,omitempty"`
+	NameFilter          string   `json:"name_filter,omitempty"`
+	Group               string   `json:"group,omitempty"`
+	DeviceID            string   `json:"device_id,omitempty"`
+	All                 bool     `json:"all,omitempty"`
+	TTLSeconds          int64    `json:"ttl_seconds,omitempty"`
+	TimeoutSec          int64    `json:"timeout_sec,omitempty"`
+	NetworkKey          string   `json:"network_key,omitempty"`
+	InstanceID          string   `json:"network_instance_id,omitempty"`
+	VirtualIP           string   `json:"virtual_ip,omitempty"`
+	DevicePubKey        string   `json:"device_pub_key,omitempty"`
+	ForceRenew          bool     `json:"force_renew,omitempty"`
+	Enabled             *bool    `json:"enabled,omitempty"`
+	AllowLegacyTickets  *bool    `json:"allow_legacy_tickets,omitempty"`
+	MinRetainedSeq      uint64   `json:"min_retained_seq,omitempty"`
+	SyncMinIntervalSecs uint32   `json:"sync_min_interval_secs,omitempty"`
+	SyncMaxIntervalSecs uint32   `json:"sync_max_interval_secs,omitempty"`
+	ManifestTTLSeconds  int64    `json:"manifest_ttl_seconds,omitempty"`
+	WindowHours         int      `json:"window_hours,omitempty"`
+	RetirementMode      string   `json:"retirement_mode,omitempty"`
+	EvictNonCompliant   bool     `json:"evict_noncompliant,omitempty"`
 }
 
 type adminResponse struct {
@@ -63,24 +62,23 @@ type adminResponse struct {
 	Provisioned    map[string]string `json:"provisioned,omitempty"`
 	Authority      json.RawMessage   `json:"authority,omitempty"`
 	OK             bool              `json:"ok"`
-	Version        string          `json:"version,omitempty"`
-	UserID         string          `json:"user_id,omitempty"`
-	Name           string          `json:"name,omitempty"`
-	Domain         string          `json:"domain,omitempty"`
-	Ticket         string          `json:"ticket,omitempty"`
-	ExpireAtUnix   int64           `json:"expire_at_unix,omitempty"`
-	Gateways       []gatewayInfo   `json:"gateways,omitempty"`
-	ExitNodes      []exitNodeInfo  `json:"exit_nodes,omitempty"`
-	Users          []userInfo      `json:"users,omitempty"`
-	Devices        []deviceInfo    `json:"devices,omitempty"`
-	UpdatedDevices []deviceInfo    `json:"updated_devices,omitempty"`
-	Domains        []string        `json:"domains,omitempty"`
-	DNSSnapshot    any             `json:"dns_snapshot,omitempty"`
-	DebugResult    json.RawMessage `json:"debug_result,omitempty"`
-	DebugPath      string          `json:"debug_path,omitempty"`
-	DebugWatchID   uint64          `json:"debug_watch_id,omitempty"`
-	UpdatedCount   int             `json:"updated_count,omitempty"`
-	Error          string          `json:"error,omitempty"`
+	Version        string            `json:"version,omitempty"`
+	UserID         string            `json:"user_id,omitempty"`
+	Name           string            `json:"name,omitempty"`
+	Domain         string            `json:"domain,omitempty"`
+	Ticket         string            `json:"ticket,omitempty"`
+	ExpireAtUnix   int64             `json:"expire_at_unix,omitempty"`
+	Gateways       []gatewayInfo     `json:"gateways,omitempty"`
+	ExitNodes      []exitNodeInfo    `json:"exit_nodes,omitempty"`
+	Users          []userInfo        `json:"users,omitempty"`
+	Devices        []deviceInfo      `json:"devices,omitempty"`
+	UpdatedDevices []deviceInfo      `json:"updated_devices,omitempty"`
+	Domains        []string          `json:"domains,omitempty"`
+	DNSSnapshot    any               `json:"dns_snapshot,omitempty"`
+	DebugResult    json.RawMessage   `json:"debug_result,omitempty"`
+	DebugPath      string            `json:"debug_path,omitempty"`
+	UpdatedCount   int               `json:"updated_count,omitempty"`
+	Error          string            `json:"error,omitempty"`
 }
 
 type gatewayInfo struct {
@@ -184,10 +182,6 @@ func main() {
 		req = parseDNSSnapshot(args[1:])
 	case "collectDebug", "collect_debug":
 		req = parseCollectDebug(args[1:])
-	case "startDebugWatch", "start_debug_watch":
-		req = parseStartDebugWatch(args[1:])
-	case "stopDebugWatch", "stop_debug_watch":
-		req = parseStopDebugWatch(args[1:])
 	default:
 		fatalUsage()
 	}
@@ -300,16 +294,6 @@ func writeResponse(stdout, stderr io.Writer, action string, resp adminResponse) 
 		if err := writeJSON(stdout, resp.DebugResult); err != nil {
 			return fmt.Errorf("encode debug result failed: %w", err)
 		}
-	case "start_debug_watch":
-		writeKeyValueBlock(stdout, "Started debug watch", []kv{
-			{Key: "Watch ID", Value: formatUint64(resp.DebugWatchID)},
-			{Key: "Path", Value: valueOrDash(resp.DebugPath)},
-		})
-	case "stop_debug_watch":
-		writeKeyValueBlock(stdout, "Stopped debug watch", []kv{
-			{Key: "Watch ID", Value: formatUint64(resp.DebugWatchID)},
-			{Key: "Path", Value: valueOrDash(resp.DebugPath)},
-		})
 	}
 	return nil
 }
@@ -782,68 +766,6 @@ func parseCollectDebug(args []string) adminRequest {
 	}
 }
 
-func parseStartDebugWatch(args []string) adminRequest {
-	fs := flag.NewFlagSet("startDebugWatch", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	var name, userID, group, sections string
-	var timeoutSec, durationSec int64
-	fs.StringVar(&name, "name", "", "device display name")
-	fs.StringVar(&name, "n", "", "device display name")
-	fs.StringVar(&userID, "userId", "", "optional user id filter")
-	fs.StringVar(&userID, "u", "", "optional user id filter")
-	fs.StringVar(&group, "group", "", "optional group filter")
-	fs.StringVar(&group, "g", "", "optional group filter")
-	fs.StringVar(&sections, "sections", "", "comma-separated sections (all,gateway,icmp,punch,route,runtime)")
-	fs.StringVar(&sections, "s", "", "comma-separated sections")
-	fs.Int64Var(&timeoutSec, "timeoutSec", 10, "start timeout seconds")
-	fs.Int64Var(&timeoutSec, "t", 10, "start timeout seconds")
-	fs.Int64Var(&durationSec, "durationSec", 300, "watch duration seconds")
-	fs.Int64Var(&durationSec, "d", 300, "watch duration seconds")
-	if err := fs.Parse(args); err != nil {
-		fatalUsage()
-	}
-	if strings.TrimSpace(name) == "" || fs.NArg() != 0 {
-		fatalUsage()
-	}
-	return adminRequest{
-		Action:      "start_debug_watch",
-		Name:        strings.TrimSpace(name),
-		UserID:      strings.TrimSpace(userID),
-		Group:       strings.TrimSpace(group),
-		Sections:    splitCSV(sections),
-		TimeoutSec:  timeoutSec,
-		DurationSec: durationSec,
-	}
-}
-
-func parseStopDebugWatch(args []string) adminRequest {
-	fs := flag.NewFlagSet("stopDebugWatch", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	var name, userID, group string
-	var timeoutSec int64
-	fs.StringVar(&name, "name", "", "device display name")
-	fs.StringVar(&name, "n", "", "device display name")
-	fs.StringVar(&userID, "userId", "", "optional user id filter")
-	fs.StringVar(&userID, "u", "", "optional user id filter")
-	fs.StringVar(&group, "group", "", "optional group filter")
-	fs.StringVar(&group, "g", "", "optional group filter")
-	fs.Int64Var(&timeoutSec, "timeoutSec", 10, "stop timeout seconds")
-	fs.Int64Var(&timeoutSec, "t", 10, "stop timeout seconds")
-	if err := fs.Parse(args); err != nil {
-		fatalUsage()
-	}
-	if strings.TrimSpace(name) == "" || fs.NArg() != 0 {
-		fatalUsage()
-	}
-	return adminRequest{
-		Action:     "stop_debug_watch",
-		Name:       strings.TrimSpace(name),
-		UserID:     strings.TrimSpace(userID),
-		Group:      strings.TrimSpace(group),
-		TimeoutSec: timeoutSec,
-	}
-}
-
 func call(socket string, req adminRequest) adminResponse {
 	conn, err := net.Dial("unix", socket)
 	if err != nil {
@@ -1016,8 +938,6 @@ func fatalUsage() {
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] dnsDomains")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] dnsSnapshot --domain/-d ms.net [--group/-g default]")
 	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] collectDebug --name/-n win10-node [--group/-g default.ms.net] [--userId/-u u-1] [--sections/-s runtime,gateway,peers,routes,nat,traffic] [--timeoutSec/-t 10]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] startDebugWatch --name/-n win10-node [--group/-g default.ms.net] [--userId/-u u-1] [--sections/-s all,gateway,icmp,punch,route,runtime] [--durationSec/-d 300] [--timeoutSec/-t 10]")
-	fmt.Fprintln(os.Stderr, "  sdl-admin [--socket /run/sdl-control/admin.sock] [--json] stopDebugWatch --name/-n win10-node [--group/-g default.ms.net] [--userId/-u u-1] [--timeoutSec/-t 10]")
 	os.Exit(2)
 }
 
@@ -1200,13 +1120,6 @@ func formatUnix(v int64) string {
 }
 
 func formatInt64(v int64) string {
-	if v == 0 {
-		return "0"
-	}
-	return fmt.Sprintf("%d", v)
-}
-
-func formatUint64(v uint64) string {
 	if v == 0 {
 		return "0"
 	}

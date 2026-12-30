@@ -79,7 +79,7 @@ func TestPrivateAtomicWriteIgnoresLegacyTempPath(t *testing.T) {
 	}
 }
 
-func TestDebugStoreProtectsExistingTreeAndNewWatchFiles(t *testing.T) {
+func TestDebugStoreProtectsExistingTreeAndNewSnapshots(t *testing.T) {
 	base := filepath.Join(t.TempDir(), "debug")
 	legacyDir := filepath.Join(base, "old-group", "old-device")
 	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
@@ -97,22 +97,11 @@ func TestDebugStoreProtectsExistingTreeAndNewWatchFiles(t *testing.T) {
 	assertPrivateMode(t, legacyDir, 0o700)
 	assertPrivateMode(t, legacy, 0o600)
 
-	session, err := store.StartWatch(DebugWatchSession{WatchID: 1, Group: "test-group", DeviceID: "test-device"})
+	path, err := store.Save(DebugCollectResult{Group: "test-group", DeviceID: "test-device", SnapshotJSON: "{}"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// An old events file is appended in place and must be tightened too.
-	if err := os.WriteFile(session.EventsPath, []byte("old\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.AppendWatchEvent(session, []byte("new\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.FinishWatch(session, 1); err != nil {
-		t.Fatal(err)
-	}
-	assertPrivateMode(t, session.SessionDir, 0o700)
-	for _, name := range []string{"metadata.json", "latest-watch.json", "events.jsonl", "stopped.json"} {
-		assertPrivateMode(t, filepath.Join(session.SessionDir, name), 0o600)
-	}
+	assertPrivateMode(t, filepath.Dir(path), 0o700)
+	assertPrivateMode(t, path, 0o600)
+	assertPrivateMode(t, filepath.Join(filepath.Dir(path), "latest.json"), 0o600)
 }

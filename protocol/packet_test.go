@@ -3,6 +3,11 @@ package protocol
 import "testing"
 
 func TestRetiredAppProtocolsArePermanentlyLocked(t *testing.T) {
+	for code := uint8(31); code <= 35; code++ {
+		if got := AppProtocolFromUint8(code); got != AppProtoUnknown {
+			t.Fatalf("retired service ID %d mapped to %d", code, got)
+		}
+	}
 	retired := map[uint8]AppProtocol{
 		10: AppProtoRetiredPunchRequest,
 		11: AppProtoRetiredPunchAck,
@@ -41,6 +46,8 @@ func TestRetiredAppProtocolsArePermanentlyLocked(t *testing.T) {
 		AppProtoDNSQueryResponse,
 		AppProtoDeviceRenameRequest,
 		AppProtoDeviceRenameResponse,
+		AppProtoDebugCollectRequest,
+		AppProtoDebugCollectResponse,
 		AppProtoManifestShadowPull,
 		AppProtoManifestShadowResponse,
 		AppProtoGatewayMgmtHello,

@@ -39,19 +39,6 @@ type pendingDebugCollectEntry struct {
 	ch      chan DebugCollectResult
 }
 
-type pendingDebugWatchStartEntry struct {
-	target  debugPendingTarget
-	claimed bool
-	ch      chan DebugWatchStartResult
-}
-
-type pendingDebugWatchStopEntry struct {
-	target  debugPendingTarget
-	watchID uint64
-	claimed bool
-	ch      chan DebugWatchStopResult
-}
-
 type DebugCollectResult struct {
 	RequestID         uint64
 	UserID            string

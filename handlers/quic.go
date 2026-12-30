@@ -653,33 +653,6 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 						log.Errorf("HandleDebugCollectResponse error: %v", err)
 					}
 					continue
-				case protocol.AppProtoDebugWatchStartResponse:
-					if !requireRegisteredSession(packet, "DebugWatchStartResponse") {
-						continue
-					}
-					err = ctrl.HandleDebugWatchStartResponse(packet)
-					if err != nil {
-						log.Errorf("HandleDebugWatchStartResponse error: %v", err)
-					}
-					continue
-				case protocol.AppProtoDebugWatchStopResponse:
-					if !requireRegisteredSession(packet, "DebugWatchStopResponse") {
-						continue
-					}
-					err = ctrl.HandleDebugWatchStopResponse(packet)
-					if err != nil {
-						log.Errorf("HandleDebugWatchStopResponse error: %v", err)
-					}
-					continue
-				case protocol.AppProtoDebugWatchEvent:
-					if !requireRegisteredSession(packet, "DebugWatchEvent") {
-						continue
-					}
-					err = ctrl.HandleDebugWatchEvent(packet)
-					if err != nil {
-						log.Errorf("HandleDebugWatchEvent error: %v", err)
-					}
-					continue
 				case protocol.AppProtoRetiredPunchRequest,
 					protocol.AppProtoRetiredPunchAck,
 					protocol.AppProtoRetiredPunchStart,

@@ -263,56 +263,6 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 			}
 		}
 		return adminResponse{OK: true, DebugResult: raw, DebugPath: result.SavedPath}
-	case "start_debug_watch":
-		timeoutSec := req.TimeoutSec
-		if timeoutSec <= 0 {
-			timeoutSec = 10
-		}
-		durationSec := req.DurationSec
-		if durationSec <= 0 {
-			durationSec = 300
-		}
-		packet, targetIP, requestID, err := ctrl.PrepareDebugWatchStartByName(
-			strings.TrimSpace(req.Name),
-			strings.TrimSpace(req.UserID),
-			strings.TrimSpace(req.Group),
-			req.Sections,
-			time.Duration(durationSec)*time.Second,
-		)
-		if err != nil {
-			return adminResponse{OK: false, Error: err.Error()}
-		}
-		if err := quicStreams.writeToRoute(packet.RouteNetworkKey, targetIP, packet.Marshal()); err != nil {
-			ctrl.CancelDebugWatchStart(requestID)
-			return adminResponse{OK: false, Error: err.Error()}
-		}
-		result, err := ctrl.AwaitDebugWatchStart(requestID, time.Duration(timeoutSec)*time.Second)
-		if err != nil {
-			return adminResponse{OK: false, Error: err.Error()}
-		}
-		return adminResponse{OK: true, DebugWatchID: result.WatchID, DebugPath: result.SavedPath}
-	case "stop_debug_watch":
-		timeoutSec := req.TimeoutSec
-		if timeoutSec <= 0 {
-			timeoutSec = 10
-		}
-		packet, targetIP, requestID, err := ctrl.PrepareDebugWatchStopByName(
-			strings.TrimSpace(req.Name),
-			strings.TrimSpace(req.UserID),
-			strings.TrimSpace(req.Group),
-		)
-		if err != nil {
-			return adminResponse{OK: false, Error: err.Error()}
-		}
-		if err := quicStreams.writeToRoute(packet.RouteNetworkKey, targetIP, packet.Marshal()); err != nil {
-			ctrl.CancelDebugWatchStop(requestID)
-			return adminResponse{OK: false, Error: err.Error()}
-		}
-		result, err := ctrl.AwaitDebugWatchStop(requestID, time.Duration(timeoutSec)*time.Second)
-		if err != nil {
-			return adminResponse{OK: false, Error: err.Error()}
-		}
-		return adminResponse{OK: true, DebugWatchID: result.WatchID, DebugPath: result.SavedPath}
 	case "manifest_shadow_status":
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()

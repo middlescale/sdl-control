@@ -42,16 +42,11 @@ type Controller struct {
 	exitNodeMu       sync.RWMutex
 	exitNodeApproved map[string]map[string]bool
 
-	debugMu                  sync.Mutex
-	debugCollectSeq          uint64
-	debugWatchSeq            uint64
-	pendingDebugCollect      map[uint64]*pendingDebugCollectEntry
-	pendingDebugWatchStart   map[uint64]*pendingDebugWatchStartEntry
-	pendingDebugWatchStop    map[uint64]*pendingDebugWatchStopEntry
-	latestDebugCollect       map[string]DebugCollectResult
-	debugStore               *DebugSnapshotStore
-	activeDebugWatches       map[uint64]DebugWatchSession
-	activeDebugWatchByDevice map[string]uint64
+	debugMu             sync.Mutex
+	debugCollectSeq     uint64
+	pendingDebugCollect map[uint64]*pendingDebugCollectEntry
+	latestDebugCollect  map[string]DebugCollectResult
+	debugStore          *DebugSnapshotStore
 
 	manifestShadow *manifestShadowManager
 	authorityKeys  *authorityKeySet
@@ -238,31 +233,27 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 			IPSessions:     *NewExpireMap[IpSessionKey, net.Addr](24 * time.Hour),
 			CipherSessions: *NewExpireMap[string, struct{}](24 * time.Hour),
 		},
-		um:                       um,
-		gs:                       gatewayStore,
-		cfg:                      cfg,
-		authChallenges:           make(map[string]deviceAuthChallengeState),
-		gatewayNodes:             make(map[string]GatewayNodeInfo),
-		gatewayAllow:             gatewayAllow,
-		gatewaySeen:              make(map[string]GatewayNodeInfo),
-		gatewayGrantCache:        make(map[string]cachedGatewayGrant),
-		exitNodeApproved:         exitNodeApproved,
-		pendingDebugCollect:      make(map[uint64]*pendingDebugCollectEntry),
-		pendingDebugWatchStart:   make(map[uint64]*pendingDebugWatchStartEntry),
-		pendingDebugWatchStop:    make(map[uint64]*pendingDebugWatchStopEntry),
-		latestDebugCollect:       make(map[string]DebugCollectResult),
-		debugStore:               debugStore,
-		activeDebugWatches:       make(map[uint64]DebugWatchSession),
-		activeDebugWatchByDevice: make(map[string]uint64),
-		manifestShadow:           newManifestShadowManagerFromEnv(),
-		authorityKeys:            loadAuthorityKeySetFromEnv(),
-		gatewayMgmt:              newGatewayMgmtManager(),
-		punchPolicies:            make(map[string]store.NetworkPunchPolicy),
-		punchScheduleSeqs:        make(map[string]uint64),
-		ondemandPolicies:         make(map[string]store.NetworkOnDemandPolicy),
-		ondemandEffectivePrev:    make(map[string]bool),
-		memberCapsByNet:          make(map[string]map[string][]string),
-		memberCheckinByNet:       make(map[string]map[string]int64),
+		um:                         um,
+		gs:                         gatewayStore,
+		cfg:                        cfg,
+		authChallenges:             make(map[string]deviceAuthChallengeState),
+		gatewayNodes:               make(map[string]GatewayNodeInfo),
+		gatewayAllow:               gatewayAllow,
+		gatewaySeen:                make(map[string]GatewayNodeInfo),
+		gatewayGrantCache:          make(map[string]cachedGatewayGrant),
+		exitNodeApproved:           exitNodeApproved,
+		pendingDebugCollect:        make(map[uint64]*pendingDebugCollectEntry),
+		latestDebugCollect:         make(map[string]DebugCollectResult),
+		debugStore:                 debugStore,
+		manifestShadow:             newManifestShadowManagerFromEnv(),
+		authorityKeys:              loadAuthorityKeySetFromEnv(),
+		gatewayMgmt:                newGatewayMgmtManager(),
+		punchPolicies:              make(map[string]store.NetworkPunchPolicy),
+		punchScheduleSeqs:          make(map[string]uint64),
+		ondemandPolicies:           make(map[string]store.NetworkOnDemandPolicy),
+		ondemandEffectivePrev:      make(map[string]bool),
+		memberCapsByNet:            make(map[string]map[string][]string),
+		memberCheckinByNet:         make(map[string]map[string]int64),
 		retirementModes:            make(map[string]store.NetworkRetirementState),
 		retiredRetirementInstances: make(map[string]struct{}),
 		retirementGateLocks:        make(map[string]*sync.RWMutex),

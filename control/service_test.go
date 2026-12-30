@@ -2085,7 +2085,7 @@ func TestRegistrationProofRejectsSpoofingTamperingAndReplay(t *testing.T) {
 	}
 }
 
-func TestDebugCollectAndWatchBindResponsesToTargetAndNetwork(t *testing.T) {
+func TestDebugCollectBindsResponsesToTargetAndNetwork(t *testing.T) {
 	ctrl := newTestController(t)
 	defer ctrl.Stop()
 
@@ -2093,7 +2093,7 @@ func TestDebugCollectAndWatchBindResponsesToTargetAndNetwork(t *testing.T) {
 	devB := mustRegister(t, ctrl, newBaseRegisterReq("dev-debug-b", "debug-b"), &net.UDPAddr{IP: net.ParseIP("1.1.1.72"), Port: 7272})
 	netKey := "ms.net"
 
-	// 1. DebugCollect: reject response from wrong device; response arriving BEFORE Await must succeed; duplicate must fail.
+	// Reject wrong devices and duplicates, but accept a response before Await.
 	_, _, collectReqID, err := ctrl.PrepareDebugCollectByName("debug-a", "", "ms.net", []string{"runtime"})
 	if err != nil {
 		t.Fatalf("PrepareDebugCollectByName failed: %v", err)
@@ -2146,182 +2146,5 @@ func TestDebugCollectAndWatchBindResponsesToTargetAndNetwork(t *testing.T) {
 	collectRes, err := ctrl.AwaitDebugCollect(collectReqID, time.Second)
 	if err != nil || collectRes.SnapshotJSON != `{"real":true}` {
 		t.Fatalf("expected AwaitDebugCollect after early response to succeed, res=%+v err=%v", collectRes, err)
-	}
-
-	// 2. DebugWatchStart: reject unsolicited, wrong device, and wrong watch_id (!= request_id);
-	// response arriving BEFORE AwaitDebugWatchStart must succeed.
-	unsolicitedWatchStart, _ := proto.Marshal(&pb.DebugWatchStartResponse{
-		RequestId: 999999,
-		WatchId:   999999,
-		Ok:        true,
-	})
-	if err := ctrl.HandleDebugWatchStartResponse(&protocol.Packet{
-		Ver:             protocol.V3,
-		Proto:           protocol.ProtocolService,
-		AppProto:        protocol.AppProtoDebugWatchStartResponse,
-		SrcIP:           util.Uint32ToIP(devB.GetVirtualIp()),
-		DstIP:           net.ParseIP("10.26.0.1"),
-		Payload:         unsolicitedWatchStart,
-		RouteNetworkKey: netKey,
-	}); err == nil {
-		t.Fatal("expected unsolicited DebugWatchStartResponse to be rejected")
-	}
-	ctrl.debugMu.Lock()
-	_, createdUnsolicited := ctrl.activeDebugWatches[999999]
-	ctrl.debugMu.Unlock()
-	if createdUnsolicited {
-		t.Fatal("unsolicited DebugWatchStartResponse must not register an active watch")
-	}
-
-	_, _, watchStartReqID, err := ctrl.PrepareDebugWatchStartByName("debug-a", "", "ms.net", []string{"runtime"}, time.Minute)
-	if err != nil {
-		t.Fatalf("PrepareDebugWatchStartByName failed: %v", err)
-	}
-	wrongDeviceWatchStart, _ := proto.Marshal(&pb.DebugWatchStartResponse{
-		RequestId: watchStartReqID,
-		WatchId:   watchStartReqID,
-		Ok:        true,
-	})
-	if err := ctrl.HandleDebugWatchStartResponse(&protocol.Packet{
-		Ver:             protocol.V3,
-		Proto:           protocol.ProtocolService,
-		AppProto:        protocol.AppProtoDebugWatchStartResponse,
-		SrcIP:           util.Uint32ToIP(devB.GetVirtualIp()),
-		DstIP:           net.ParseIP("10.26.0.1"),
-		Payload:         wrongDeviceWatchStart,
-		RouteNetworkKey: netKey,
-	}); err == nil {
-		t.Fatal("expected DebugWatchStartResponse from wrong device to be rejected")
-	}
-	wrongWatchIDStart, _ := proto.Marshal(&pb.DebugWatchStartResponse{
-		RequestId: watchStartReqID,
-		WatchId:   watchStartReqID + 100,
-		Ok:        true,
-	})
-	if err := ctrl.HandleDebugWatchStartResponse(&protocol.Packet{
-		Ver:             protocol.V3,
-		Proto:           protocol.ProtocolService,
-		AppProto:        protocol.AppProtoDebugWatchStartResponse,
-		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
-		DstIP:           net.ParseIP("10.26.0.1"),
-		Payload:         wrongWatchIDStart,
-		RouteNetworkKey: netKey,
-	}); err == nil {
-		t.Fatal("expected DebugWatchStartResponse with mismatched watch_id != request_id to be rejected")
-	}
-	realWatchStart, _ := proto.Marshal(&pb.DebugWatchStartResponse{
-		RequestId: watchStartReqID,
-		WatchId:   watchStartReqID,
-		Ok:        true,
-	})
-	if err := ctrl.HandleDebugWatchStartResponse(&protocol.Packet{
-		Ver:             protocol.V3,
-		Proto:           protocol.ProtocolService,
-		AppProto:        protocol.AppProtoDebugWatchStartResponse,
-		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
-		DstIP:           net.ParseIP("10.26.0.1"),
-		Payload:         realWatchStart,
-		RouteNetworkKey: netKey,
-	}); err != nil {
-		t.Fatalf("expected legitimate DebugWatchStartResponse to succeed, got %v", err)
-	}
-	watchStartRes, err := ctrl.AwaitDebugWatchStart(watchStartReqID, time.Second)
-	if err != nil || watchStartRes.WatchID != watchStartReqID {
-		t.Fatalf("expected AwaitDebugWatchStart after early response to succeed, res=%+v err=%v", watchStartRes, err)
-	}
-
-	// 3. DebugWatchEvent & Stop: reject mismatched IP, different network, and wrong watch_id;
-	// legitimate Stop arriving BEFORE AwaitDebugWatchStop must succeed.
-	eventPayload, _ := proto.Marshal(&pb.DebugWatchEvent{
-		WatchId:     watchStartReqID,
-		Section:     "runtime",
-		EventType:   "spoofed",
-		PayloadJson: `{"pwn":true}`,
-	})
-	if err := ctrl.HandleDebugWatchEvent(&protocol.Packet{
-		Ver:             protocol.V3,
-		Proto:           protocol.ProtocolService,
-		AppProto:        protocol.AppProtoDebugWatchEvent,
-		SrcIP:           util.Uint32ToIP(devB.GetVirtualIp()),
-		DstIP:           net.ParseIP("10.26.0.1"),
-		Payload:         eventPayload,
-		RouteNetworkKey: netKey,
-	}); err == nil {
-		t.Fatal("expected DebugWatchEvent from mismatched SrcIP to be rejected")
-	}
-	if err := ctrl.HandleDebugWatchEvent(&protocol.Packet{
-		Ver:             protocol.V3,
-		Proto:           protocol.ProtocolService,
-		AppProto:        protocol.AppProtoDebugWatchEvent,
-		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
-		DstIP:           net.ParseIP("10.26.0.1"),
-		Payload:         eventPayload,
-		RouteNetworkKey: "personal:other@user.ms.net",
-	}); err == nil {
-		t.Fatal("expected DebugWatchEvent from different network with same VIP to be rejected")
-	}
-
-	_, _, watchStopReqID, err := ctrl.PrepareDebugWatchStopByName("debug-a", "", "ms.net")
-	if err != nil {
-		t.Fatalf("PrepareDebugWatchStopByName failed: %v", err)
-	}
-	wrongWatchIDStop, _ := proto.Marshal(&pb.DebugWatchStopResponse{
-		RequestId: watchStopReqID,
-		WatchId:   watchStartReqID + 999,
-		Ok:        true,
-	})
-	if err := ctrl.HandleDebugWatchStopResponse(&protocol.Packet{
-		Ver:             protocol.V3,
-		Proto:           protocol.ProtocolService,
-		AppProto:        protocol.AppProtoDebugWatchStopResponse,
-		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
-		DstIP:           net.ParseIP("10.26.0.1"),
-		Payload:         wrongWatchIDStop,
-		RouteNetworkKey: netKey,
-	}); err == nil {
-		t.Fatal("expected DebugWatchStopResponse with wrong watch_id to be rejected")
-	}
-	wrongNetStop, _ := proto.Marshal(&pb.DebugWatchStopResponse{
-		RequestId: watchStopReqID,
-		WatchId:   watchStartReqID,
-		Ok:        true,
-	})
-	if err := ctrl.HandleDebugWatchStopResponse(&protocol.Packet{
-		Ver:             protocol.V3,
-		Proto:           protocol.ProtocolService,
-		AppProto:        protocol.AppProtoDebugWatchStopResponse,
-		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
-		DstIP:           net.ParseIP("10.26.0.1"),
-		Payload:         wrongNetStop,
-		RouteNetworkKey: "personal:other@user.ms.net",
-	}); err == nil {
-		t.Fatal("expected DebugWatchStopResponse from different network with same VIP to be rejected")
-	}
-	ctrl.debugMu.Lock()
-	_, stillActive := ctrl.activeDebugWatches[watchStartReqID]
-	ctrl.debugMu.Unlock()
-	if !stillActive {
-		t.Fatal("expected active debug watch session to remain active after spoofed stop attempts")
-	}
-
-	realStopPayload, _ := proto.Marshal(&pb.DebugWatchStopResponse{
-		RequestId: watchStopReqID,
-		WatchId:   watchStartReqID,
-		Ok:        true,
-	})
-	if err := ctrl.HandleDebugWatchStopResponse(&protocol.Packet{
-		Ver:             protocol.V3,
-		Proto:           protocol.ProtocolService,
-		AppProto:        protocol.AppProtoDebugWatchStopResponse,
-		SrcIP:           util.Uint32ToIP(devA.GetVirtualIp()),
-		DstIP:           net.ParseIP("10.26.0.1"),
-		Payload:         realStopPayload,
-		RouteNetworkKey: netKey,
-	}); err != nil {
-		t.Fatalf("expected legitimate DebugWatchStopResponse to succeed, got %v", err)
-	}
-	watchStopRes, err := ctrl.AwaitDebugWatchStop(watchStopReqID, time.Second)
-	if err != nil || watchStopRes.WatchID != watchStartReqID {
-		t.Fatalf("expected AwaitDebugWatchStop after early response to succeed, res=%+v err=%v", watchStopRes, err)
 	}
 }

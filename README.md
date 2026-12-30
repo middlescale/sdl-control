@@ -21,7 +21,7 @@ Main responsibilities:
 - Per-user personal network isolation.
 - Gateway grant creation and refresh.
 - Split DNS policy distribution.
-- Runtime status, debug snapshots, and debug watch event collection.
+- Runtime status and on-demand debug snapshots.
 - Local Unix socket and optional internal HTTP admin APIs.
 
 ## Repository Layout
@@ -212,8 +212,6 @@ Examples:
 
 ./sdl-admin collectDebug --name laptop-01
 ./sdl-admin collectDebug --name laptop-01 --group sales.ms.net --sections runtime,gateway,peers,routes,nat,traffic
-./sdl-admin startDebugWatch --name laptop-01 --sections gateway,icmp,punch,route,runtime --durationSec 300
-./sdl-admin stopDebugWatch --name laptop-01
 ```
 
 Notes:
@@ -272,7 +270,7 @@ Gateway state:
 - The default gateway is identified by `default_gateway_id`.
 - The default gateway host must be `gateway.middlescale.net`.
 - Approved gateways use a lease/keepalive model; expired gateways stop being sent to clients.
-- `sdl-admin gateway --delist <id>` removes approval and triggers gateway grant refresh.
+- `sdl-admin gateway --delist <id>` permanently revokes that `gateway_id` (persisting the revocation tombstone in PostgreSQL and emitting a signed `GATEWAY_REVOKE` record) and triggers gateway grant refresh. Revocation is irreversible for that ID: revoked `gateway_id`s cannot be re-enlisted via `--enlist`, and returning a Gateway host to service requires deploying with a new `gateway_id`. Note: pure JSON mode (without PostgreSQL) does not persist revocation tombstones across Control restarts.
 
 Gateway channels:
 
@@ -312,7 +310,7 @@ Supported snapshot sections include:
 - `nat`
 - `traffic`
 
-`startDebugWatch` / `stopDebugWatch` create an asynchronous event stream under the watch directory. Current event sections cover gateway auth/connect, ICMP path events, punch events, route repunch triggers, and runtime watch lifecycle.
+Collection requires a live Control connection. It does not wake a dormant client. The former `startDebugWatch` and `stopDebugWatch` commands have been removed. For a timeline of events, use the client's service logs; a snapshot only describes the current state.
 
 ## Release Image
 

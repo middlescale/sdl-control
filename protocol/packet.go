@@ -96,13 +96,13 @@ func (p Protocol) ToUint8() uint8 {
 type AppProtocol uint8
 
 const (
-	AppProtoRegistrationRequest         AppProtocol = 1
-	AppProtoRegistrationResponse        AppProtocol = 2
-	AppProtoPullDeviceList              AppProtocol = 3
-	AppProtoPushDeviceList              AppProtocol = 4
-	AppProtoHandshakeRequest            AppProtocol = 5
-	AppProtoHandshakeResponse           AppProtocol = 6
-	AppProtoClientStatusInfo            AppProtocol = 9
+	AppProtoRegistrationRequest  AppProtocol = 1
+	AppProtoRegistrationResponse AppProtocol = 2
+	AppProtoPullDeviceList       AppProtocol = 3
+	AppProtoPushDeviceList       AppProtocol = 4
+	AppProtoHandshakeRequest     AppProtocol = 5
+	AppProtoHandshakeResponse    AppProtocol = 6
+	AppProtoClientStatusInfo     AppProtocol = 9
 	// Permanently retired protocol numbers (Phase 5 P5-03): NEVER reuse.
 	AppProtoRetiredPunchRequest         AppProtocol = 10
 	AppProtoRetiredPunchAck             AppProtocol = 11
@@ -125,25 +125,21 @@ const (
 	AppProtoDeviceRenameResponse        AppProtocol = 28
 	AppProtoDebugCollectRequest         AppProtocol = 29
 	AppProtoDebugCollectResponse        AppProtocol = 30
-	AppProtoDebugWatchStartRequest      AppProtocol = 31
-	AppProtoDebugWatchStartResponse     AppProtocol = 32
-	AppProtoDebugWatchStopRequest       AppProtocol = 33
-	AppProtoDebugWatchStopResponse      AppProtocol = 34
-	AppProtoDebugWatchEvent             AppProtocol = 35
-	AppProtoManifestShadowPull          AppProtocol = 36
-	AppProtoManifestShadowResponse      AppProtocol = 37
-	AppProtoGatewayMgmtHello            AppProtocol = 38
-	AppProtoGatewayMgmtChallenge        AppProtocol = 39
-	AppProtoGatewayMgmtAuth             AppProtocol = 40
-	AppProtoGatewayMgmtWelcome          AppProtocol = 41
-	AppProtoGatewayMgmtHeartbeat        AppProtocol = 42
-	AppProtoGatewayMgmtHeartbeatAck     AppProtocol = 43
-	AppProtoGatewayMgmtRevocationBatch  AppProtocol = 44
-	AppProtoGatewayMgmtRevocationAck    AppProtocol = 45
-	AppProtoGatewayMgmtManifestHint     AppProtocol = 46
-	AppProtoGatewayManifestHint         AppProtocol = 47
+	// Service IDs 31–35 are retired; never reuse them.
+	AppProtoManifestShadowPull           AppProtocol = 36
+	AppProtoManifestShadowResponse       AppProtocol = 37
+	AppProtoGatewayMgmtHello             AppProtocol = 38
+	AppProtoGatewayMgmtChallenge         AppProtocol = 39
+	AppProtoGatewayMgmtAuth              AppProtocol = 40
+	AppProtoGatewayMgmtWelcome           AppProtocol = 41
+	AppProtoGatewayMgmtHeartbeat         AppProtocol = 42
+	AppProtoGatewayMgmtHeartbeatAck      AppProtocol = 43
+	AppProtoGatewayMgmtRevocationBatch   AppProtocol = 44
+	AppProtoGatewayMgmtRevocationAck     AppProtocol = 45
+	AppProtoGatewayMgmtManifestHint      AppProtocol = 46
+	AppProtoGatewayManifestHint          AppProtocol = 47
 	AppProtoGatewayMgmtManifestHintBatch AppProtocol = 48
-	AppProtoUnknown                     AppProtocol = 255
+	AppProtoUnknown                      AppProtocol = 255
 )
 
 func AppProtocolFromUint8(val uint8) AppProtocol {
@@ -204,16 +200,6 @@ func AppProtocolFromUint8(val uint8) AppProtocol {
 		return AppProtoDebugCollectRequest
 	case 30:
 		return AppProtoDebugCollectResponse
-	case 31:
-		return AppProtoDebugWatchStartRequest
-	case 32:
-		return AppProtoDebugWatchStartResponse
-	case 33:
-		return AppProtoDebugWatchStopRequest
-	case 34:
-		return AppProtoDebugWatchStopResponse
-	case 35:
-		return AppProtoDebugWatchEvent
 	case 36:
 		return AppProtoManifestShadowPull
 	case 37:
