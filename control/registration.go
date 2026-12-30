@@ -48,11 +48,14 @@ func (c *Controller) HandleHandshakePacket(reqPacket *protocol.Packet) (*protoco
 	if _, err := rand.Read(registrationNonce); err != nil {
 		return nil, fmt.Errorf("generate registration nonce failed: %w", err)
 	}
+	manifestIssuer, manifestPublicKeys := c.ManifestTrustRootAdvertisement()
 	rsp := &pb.HandshakeResponse{
-		Version:           "goversion-1.0.0",
-		Capabilities:      negotiatedCapabilities,
-		RegistrationNonce: registrationNonce,
-		ServerTimeUnixMs:  time.Now().UnixMilli(),
+		Version:            "goversion-1.0.0",
+		Capabilities:       negotiatedCapabilities,
+		RegistrationNonce:  registrationNonce,
+		ServerTimeUnixMs:   time.Now().UnixMilli(),
+		ManifestIssuer:     manifestIssuer,
+		ManifestPublicKeys: manifestPublicKeys,
 	}
 	playload, err := proto.Marshal(rsp)
 	if err != nil {

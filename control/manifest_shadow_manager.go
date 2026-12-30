@@ -279,6 +279,37 @@ func (m *manifestShadowManager) Issuer() string {
 	return m.issuer
 }
 
+func (c *Controller) ManifestTrustRootAdvertisement() (string, []*pb.ManifestTrustKey) {
+	if c == nil || c.manifestShadow == nil || !c.ManifestShadowEnabled() {
+		return "", nil
+	}
+	c.manifestShadow.mu.RLock()
+	defer c.manifestShadow.mu.RUnlock()
+	if !c.manifestShadow.enabled || c.manifestShadow.issuer == "" || len(c.manifestShadow.trustedKeys) == 0 {
+		return "", nil
+	}
+	keyIDs := make([]string, 0, len(c.manifestShadow.trustedKeys))
+	for kid := range c.manifestShadow.trustedKeys {
+		keyIDs = append(keyIDs, kid)
+	}
+	sort.Strings(keyIDs)
+	keys := make([]*pb.ManifestTrustKey, 0, len(keyIDs))
+	for _, kid := range keyIDs {
+		pub := c.manifestShadow.trustedKeys[kid]
+		if len(pub) != ed25519.PublicKeySize {
+			continue
+		}
+		keys = append(keys, &pb.ManifestTrustKey{
+			KeyId:     kid,
+			PublicKey: append([]byte(nil), pub...),
+		})
+	}
+	if len(keys) == 0 {
+		return "", nil
+	}
+	return c.manifestShadow.issuer, keys
+}
+
 func (m *manifestShadowManager) SetEnabled(enabled bool) {
 	m.mu.Lock()
 	m.enabled = enabled
