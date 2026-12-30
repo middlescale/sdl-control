@@ -256,6 +256,166 @@ func (s *Store) UpsertGatewayAuthorization(ctx context.Context, rec GatewayAutho
 	return out, nil
 }
 
+// InsertGatewayAuthorizationIfAbsent creates a brand-new approved gateway
+// authorization row only if no row exists for (issuer, gateway_id).
+func (s *Store) InsertGatewayAuthorizationIfAbsent(ctx context.Context, rec GatewayAuthorizationRecord) (bool, error) {
+	if strings.TrimSpace(rec.Issuer) == "" || strings.TrimSpace(rec.GatewayID) == "" || strings.TrimSpace(rec.Endpoint) == "" {
+		return false, errors.New("issuer, gateway_id and endpoint are required")
+	}
+	if len(rec.GatewayPubKey) != 0 && len(rec.GatewayPubKey) != 32 {
+		return false, errors.New("gateway_pub_key must be 32 bytes")
+	}
+	if len(rec.UDPPublicKey) != 0 && len(rec.UDPPublicKey) != 32 {
+		return false, errors.New("udp_public_key must be 32 bytes")
+	}
+	capsJSON, err := json.Marshal(rec.Capabilities)
+	if err != nil {
+		return false, err
+	}
+	var pubKeyArg, udpPubArg, signedArg any
+	if len(rec.GatewayPubKey) == 32 {
+		pubKeyArg = rec.GatewayPubKey
+	}
+	if len(rec.UDPPublicKey) == 32 {
+		udpPubArg = rec.UDPPublicKey
+	}
+	if len(rec.SignedGatewayAuth) > 0 {
+		signedArg = rec.SignedGatewayAuth
+	}
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO um_gateway_authorizations (
+			issuer, gateway_id, endpoint, gateway_pub_key, udp_public_key, udp_key_id,
+			capabilities, auth_seq, signed_gateway_auth, approved, revoked_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::numeric, $9, $10, $11, NOW())
+		ON CONFLICT (issuer, gateway_id) DO NOTHING
+	`, strings.TrimSpace(rec.Issuer), strings.TrimSpace(rec.GatewayID), strings.TrimSpace(rec.Endpoint),
+		pubKeyArg, udpPubArg, strings.TrimSpace(rec.UDPKeyID),
+		string(capsJSON), strconv.FormatUint(rec.AuthSeq, 10), signedArg, rec.Approved, rec.RevokedAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// RenewGatewayAuthorization atomically advances an existing active gateway
+// authorization from expectedPrevAuthSeq to rec.AuthSeq without touching
+// approved or revoked_at.
+func (s *Store) RenewGatewayAuthorization(
+	ctx context.Context,
+	rec GatewayAuthorizationRecord,
+	expectedPrevAuthSeq uint64,
+) (bool, error) {
+	if strings.TrimSpace(rec.Issuer) == "" || strings.TrimSpace(rec.GatewayID) == "" || strings.TrimSpace(rec.Endpoint) == "" {
+		return false, errors.New("issuer, gateway_id and endpoint are required")
+	}
+	if len(rec.GatewayPubKey) != 0 && len(rec.GatewayPubKey) != 32 {
+		return false, errors.New("gateway_pub_key must be 32 bytes")
+	}
+	if len(rec.UDPPublicKey) != 0 && len(rec.UDPPublicKey) != 32 {
+		return false, errors.New("udp_public_key must be 32 bytes")
+	}
+	capsJSON, err := json.Marshal(rec.Capabilities)
+	if err != nil {
+		return false, err
+	}
+	var pubKeyArg, udpPubArg, signedArg any
+	if len(rec.GatewayPubKey) == 32 {
+		pubKeyArg = rec.GatewayPubKey
+	}
+	if len(rec.UDPPublicKey) == 32 {
+		udpPubArg = rec.UDPPublicKey
+	}
+	if len(rec.SignedGatewayAuth) > 0 {
+		signedArg = rec.SignedGatewayAuth
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE um_gateway_authorizations
+		SET endpoint = $4,
+		    gateway_pub_key = COALESCE($5, gateway_pub_key),
+		    udp_public_key = COALESCE($6, udp_public_key),
+		    udp_key_id = CASE WHEN $7 <> '' THEN $7 ELSE udp_key_id END,
+		    capabilities = $8::jsonb,
+		    auth_seq = $9::numeric,
+		    signed_gateway_auth = COALESCE($10, signed_gateway_auth),
+		    updated_at = NOW()
+		WHERE issuer = $1
+		  AND gateway_id = $2
+		  AND auth_seq = $3::numeric
+		  AND approved = TRUE
+		  AND revoked_at IS NULL
+	`, strings.TrimSpace(rec.Issuer), strings.TrimSpace(rec.GatewayID), strconv.FormatUint(expectedPrevAuthSeq, 10),
+		strings.TrimSpace(rec.Endpoint), pubKeyArg, udpPubArg, strings.TrimSpace(rec.UDPKeyID),
+		string(capsJSON), strconv.FormatUint(rec.AuthSeq, 10), signedArg)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// RevokeGatewayAndRecordRevocation atomically persists a revoked gateway
+// authorization tombstone (inserting one when absent so concurrent first-time
+// authorization cannot insert an approved row) and, when signFn != nil,
+// allocates and inserts the signed gateway revocation record in the same
+// database transaction. If any step fails, both writes roll back together.
+func (s *Store) RevokeGatewayAndRecordRevocation(
+	ctx context.Context,
+	issuer, gatewayID, fallbackEndpoint string,
+	revokedAt time.Time,
+	kind uint32,
+	effectiveUntil time.Time,
+	signFn func(seq uint64) ([]byte, error),
+) (*PersistedRevocationRecord, error) {
+	issuer = strings.TrimSpace(issuer)
+	gatewayID = strings.TrimSpace(gatewayID)
+	if issuer == "" || gatewayID == "" {
+		return nil, errors.New("issuer and gateway_id are required")
+	}
+	endpoint := strings.TrimSpace(fallbackEndpoint)
+	if endpoint == "" {
+		endpoint = "revoked"
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO um_gateway_authorizations (
+			issuer, gateway_id, endpoint, approved, revoked_at, updated_at
+		) VALUES ($1, $2, $3, FALSE, $4, NOW())
+		ON CONFLICT (issuer, gateway_id) DO UPDATE SET
+			approved = FALSE,
+			revoked_at = COALESCE(um_gateway_authorizations.revoked_at, EXCLUDED.revoked_at),
+			updated_at = NOW()
+	`, issuer, gatewayID, endpoint, revokedAt.UTC()); err != nil {
+		return nil, err
+	}
+	var revRec *PersistedRevocationRecord
+	if signFn != nil {
+		rec, err := insertRevocationTx(
+			ctx, tx, issuer, "",
+			kind,
+			"", nil, "", 0, gatewayID, effectiveUntil, signFn,
+		)
+		if err != nil {
+			return nil, err
+		}
+		revRec = &rec
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return revRec, nil
+}
+
 func (s *Store) GetGatewayAuthorization(ctx context.Context, issuer, gatewayID string) (GatewayAuthorizationRecord, error) {
 	var out GatewayAuthorizationRecord
 	var capsRaw []byte

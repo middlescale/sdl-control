@@ -272,7 +272,7 @@ Gateway state:
 - The default gateway is identified by `default_gateway_id`.
 - The default gateway host must be `gateway.middlescale.net`.
 - Approved gateways use a lease/keepalive model; expired gateways stop being sent to clients.
-- `sdl-admin gateway --delist <id>` removes approval and triggers gateway grant refresh.
+- `sdl-admin gateway --delist <id>` permanently revokes that `gateway_id` (persisting the revocation tombstone in PostgreSQL and emitting a signed `GATEWAY_REVOKE` record) and triggers gateway grant refresh. Revocation is irreversible for that ID: revoked `gateway_id`s cannot be re-enlisted via `--enlist`, and returning a Gateway host to service requires deploying with a new `gateway_id`. Note: pure JSON mode (without PostgreSQL) does not persist revocation tombstones across Control restarts.
 
 Gateway channels:
 

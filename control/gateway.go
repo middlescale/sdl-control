@@ -82,7 +82,15 @@ func (c *Controller) HandleGatewayReportPacket(packet *protocol.Packet) (*protoc
 		Channels:     normalizedChannels,
 		UpdatedAt:    now,
 	})
-	if !c.isGatewayAllowed(req.GetGatewayId(), primaryEndpoint) {
+	if !c.registerApprovedGatewayNodeWithIdentity(
+		req.GetGatewayId(),
+		"",
+		req.GetGatewayVersion(),
+		req.GetCapabilities(),
+		normalizedChannels,
+		nil,
+		0,
+	) {
 		return c.buildGatewayReportAck(packet, &pb.GatewayReportAck{
 			Ok:           false,
 			Reason:       "gateway not approved",
@@ -90,12 +98,6 @@ func (c *Controller) HandleGatewayReportPacket(packet *protocol.Packet) (*protoc
 			ExpireUnixMs: now.Add(2 * time.Minute).UnixMilli(),
 		})
 	}
-	c.RegisterGatewayNodeWithTransportVersion(
-		req.GetGatewayId(),
-		req.GetGatewayVersion(),
-		req.GetCapabilities(),
-		normalizedChannels,
-	)
 	c.RecordLegacyUsage("__gateway__:"+strings.TrimSpace(req.GetGatewayId()), LegacyMetricGatewayReportAccepted, store.LegacyDispositionUsed, 1)
 
 	ack := &pb.GatewayReportAck{
@@ -200,14 +202,48 @@ func (c *Controller) ApproveGatewayNode(gatewayID, endpoint string) {
 }
 
 func (c *Controller) ApproveGatewayNodeByID(gatewayID string) error {
-	c.gatewayMu.Lock()
-	defer c.gatewayMu.Unlock()
 	gatewayID = strings.TrimSpace(gatewayID)
 	if gatewayID == "" {
 		return fmt.Errorf("gateway_id is required")
 	}
+	c.gatewayMu.RLock()
+	endpoint, alreadyAllowed := c.gatewayAllow[gatewayID]
+	_, revokedInMem := c.gatewayRevoked[gatewayID]
+	pgStore := c.pgStore
+	issuer := c.effectiveAuthorityIssuer()
+	c.gatewayMu.RUnlock()
+	if revokedInMem {
+		return fmt.Errorf("gateway %s was revoked and cannot be re-enlisted; deploy with a new gateway_id", gatewayID)
+	}
+	if pgStore != nil && issuer != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		rec, err := pgStore.GetGatewayAuthorization(ctx, issuer, gatewayID)
+		cancel()
+		if err == nil {
+			if !rec.Approved || rec.RevokedAt != nil {
+				c.gatewayMu.Lock()
+				c.gatewayRevoked[gatewayID] = struct{}{}
+				delete(c.gatewayAllow, gatewayID)
+				delete(c.gatewayNodes, gatewayID)
+				c.persistGatewayApprovalLocked()
+				c.gatewayMu.Unlock()
+				return fmt.Errorf("gateway %s was revoked and cannot be re-enlisted; deploy with a new gateway_id", gatewayID)
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("check gateway authorization state: %w", err)
+		}
+	}
 	if gatewayID == strings.TrimSpace(c.cfg.DefaultGatewayID) {
 		return nil
+	}
+	if alreadyAllowed && strings.TrimSpace(endpoint) != "" {
+		return nil
+	}
+
+	c.gatewayMu.Lock()
+	defer c.gatewayMu.Unlock()
+	if _, revoked := c.gatewayRevoked[gatewayID]; revoked {
+		return fmt.Errorf("gateway %s was revoked and cannot be re-enlisted; deploy with a new gateway_id", gatewayID)
 	}
 	if endpoint, ok := c.gatewayAllow[gatewayID]; ok && strings.TrimSpace(endpoint) != "" {
 		return nil
@@ -224,26 +260,59 @@ func (c *Controller) ApproveGatewayNodeByID(gatewayID string) error {
 }
 
 func (c *Controller) DelistGatewayNodeByID(gatewayID string) error {
-	c.gatewayMu.Lock()
 	gatewayID = strings.TrimSpace(gatewayID)
 	if gatewayID == "" {
-		c.gatewayMu.Unlock()
 		return fmt.Errorf("gateway_id is required")
 	}
 	if gatewayID == strings.TrimSpace(c.cfg.DefaultGatewayID) {
-		c.gatewayMu.Unlock()
 		return fmt.Errorf("default gateway %s cannot be delisted", gatewayID)
 	}
-	_, allowed := c.gatewayAllow[gatewayID]
-	node, active := c.gatewayNodes[gatewayID]
-	_, seen := c.gatewaySeen[gatewayID]
+	c.gatewayMu.RLock()
+	allowedEp, allowed := c.gatewayAllow[gatewayID]
+	nodeInfo, active := c.gatewayNodes[gatewayID]
+	seenInfo, seen := c.gatewaySeen[gatewayID]
+	pgStore := c.pgStore
+	issuer := c.effectiveAuthorityIssuer()
+	c.gatewayMu.RUnlock()
 	if !allowed && !active && !seen {
-		c.gatewayMu.Unlock()
 		return fmt.Errorf("gateway %s not found", gatewayID)
 	}
+	fallbackEndpoint := strings.TrimSpace(allowedEp)
+	if fallbackEndpoint == "" {
+		fallbackEndpoint = strings.TrimSpace(nodeInfo.Endpoint)
+	}
+	if fallbackEndpoint == "" {
+		fallbackEndpoint = strings.TrimSpace(seenInfo.Endpoint)
+	}
+	var committedRev *store.PersistedRevocationRecord
+	if pgStore != nil && issuer != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		now := time.Now().UTC()
+		effectiveUntil, signFn := c.gatewayRevocationSigner(issuer, gatewayID, now)
+		revRec, err := pgStore.RevokeGatewayAndRecordRevocation(
+			ctx,
+			issuer,
+			gatewayID,
+			fallbackEndpoint,
+			now,
+			uint32(pb.GatewayRevocationKind_GATEWAY_REVOCATION_KIND_GATEWAY_REVOKE),
+			effectiveUntil,
+			signFn,
+		)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("persist gateway revocation: %w", err)
+		}
+		committedRev = revRec
+	}
+
+	c.gatewayMu.Lock()
+	_, allowed = c.gatewayAllow[gatewayID]
+	node, active := c.gatewayNodes[gatewayID]
 	if active {
 		c.gatewaySeen[gatewayID] = node
 	}
+	c.gatewayRevoked[gatewayID] = struct{}{}
 	delete(c.gatewayAllow, gatewayID)
 	delete(c.gatewayNodes, gatewayID)
 	c.deleteGatewayGrantCacheForGatewayLocked(gatewayID)
@@ -251,22 +320,58 @@ func (c *Controller) DelistGatewayNodeByID(gatewayID string) error {
 	if allowed {
 		c.invalidateGatewayShadowAuthorityLocked()
 	}
-	pgStore := c.pgStore
-	issuer := c.effectiveAuthorityIssuer()
 	c.gatewayMu.Unlock()
-	if pgStore != nil && issuer != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		now := time.Now().UTC()
-		if rec, err := pgStore.GetGatewayAuthorization(ctx, issuer, gatewayID); err == nil {
-			rec.Approved = false
-			rec.RevokedAt = &now
-			_, _ = pgStore.UpsertGatewayAuthorization(ctx, rec)
-		}
-		_, _ = c.RecordGatewayRevocation(ctx, gatewayID)
-		cancel()
+	if allowed {
+		c.NotifyShadowAuthorityChanged()
 	}
 	if c.gatewayMgmt != nil {
 		c.gatewayMgmt.unregisterSession(gatewayID, nil)
+	}
+	if committedRev != nil {
+		c.PushRevocationToConnectedGateways(*committedRev)
+	}
+	return nil
+}
+
+// ReconcileGatewayRevocationsFromStore ensures PostgreSQL revocation state is
+// authoritative over any stale entries loaded from gateways.json on startup.
+func (c *Controller) ReconcileGatewayRevocationsFromStore(ctx context.Context) error {
+	if c == nil || c.pgStore == nil {
+		return nil
+	}
+	issuer := c.effectiveAuthorityIssuer()
+	if issuer == "" {
+		return nil
+	}
+	recs, err := c.pgStore.ListGatewayAuthorizations(ctx, issuer)
+	if err != nil {
+		return err
+	}
+	c.gatewayMu.Lock()
+	defer c.gatewayMu.Unlock()
+	pruned := false
+	for _, rec := range recs {
+		gwID := strings.TrimSpace(rec.GatewayID)
+		if gwID == "" {
+			continue
+		}
+		if !rec.Approved || rec.RevokedAt != nil {
+			c.gatewayRevoked[gwID] = struct{}{}
+			if _, ok := c.gatewayAllow[gwID]; ok {
+				delete(c.gatewayAllow, gwID)
+				pruned = true
+			}
+			delete(c.gatewayNodes, gwID)
+		}
+	}
+	if pruned {
+		c.persistGatewayApprovalLocked()
+	}
+	defaultID := strings.TrimSpace(c.cfg.DefaultGatewayID)
+	if defaultID != "" {
+		if _, revoked := c.gatewayRevoked[defaultID]; revoked {
+			return fmt.Errorf("configured default_gateway_id %q was revoked; configure a new default_gateway_id", defaultID)
+		}
 	}
 	return nil
 }
@@ -346,7 +451,11 @@ func (c *Controller) ListGateways() []GatewayAdminView {
 func (c *Controller) isGatewayAllowed(gatewayID, endpoint string) bool {
 	c.gatewayMu.RLock()
 	defer c.gatewayMu.RUnlock()
-	if strings.TrimSpace(gatewayID) == strings.TrimSpace(c.cfg.DefaultGatewayID) {
+	gatewayID = strings.TrimSpace(gatewayID)
+	if _, revoked := c.gatewayRevoked[gatewayID]; revoked {
+		return false
+	}
+	if gatewayID == strings.TrimSpace(c.cfg.DefaultGatewayID) {
 		return true
 	}
 	allowedEndpoint, ok := c.gatewayAllow[gatewayID]
@@ -429,6 +538,72 @@ func (c *Controller) RegisterGatewayNodeWithIdentity(
 	if allowChanged {
 		c.NotifyShadowAuthorityChanged()
 	}
+}
+
+// registerApprovedGatewayNodeWithIdentity updates an already-approved Gateway's
+// live node state without resurrecting a Gateway that was concurrently delisted
+// from gatewayAllow. Returns false if the Gateway is no longer approved.
+func (c *Controller) registerApprovedGatewayNodeWithIdentity(
+	gatewayID, explicitEndpoint, version string,
+	capabilities []string,
+	channels []*pb.GatewayChannel,
+	gatewayPubKey []byte,
+	authSeq uint64,
+) bool {
+	c.gatewayMu.Lock()
+	normalizedChannels := cloneGatewayChannels(channels)
+	endpoint := primaryGatewayEndpoint(normalizedChannels)
+	if endpoint == "" {
+		endpoint = strings.TrimSpace(explicitEndpoint)
+	}
+	if endpoint == "" || len(normalizedChannels) == 0 {
+		c.gatewayMu.Unlock()
+		log.Warnf("skip gateway registration with no valid channels: gateway_id=%s", strings.TrimSpace(gatewayID))
+		return false
+	}
+	gatewayID = strings.TrimSpace(gatewayID)
+	if _, revoked := c.gatewayRevoked[gatewayID]; revoked {
+		c.gatewayMu.Unlock()
+		return false
+	}
+	isDefault := gatewayID == strings.TrimSpace(c.cfg.DefaultGatewayID)
+	allowedEndpoint, existed := c.gatewayAllow[gatewayID]
+	if !isDefault && (!existed || strings.TrimSpace(allowedEndpoint) != endpoint) {
+		c.gatewayMu.Unlock()
+		return false
+	}
+	allowChanged := !existed || allowedEndpoint != endpoint
+	prevNode := c.gatewayNodes[gatewayID]
+	pubCopy := append([]byte(nil), gatewayPubKey...)
+	if len(pubCopy) == 0 && len(prevNode.GatewayPubKey) > 0 {
+		pubCopy = append([]byte(nil), prevNode.GatewayPubKey...)
+	}
+	if authSeq == 0 {
+		authSeq = prevNode.AuthSeq
+	}
+	if isDefault {
+		c.gatewayAllow[gatewayID] = endpoint
+	}
+	c.gatewayNodes[gatewayID] = GatewayNodeInfo{
+		GatewayID:     gatewayID,
+		Endpoint:      endpoint,
+		Version:       strings.TrimSpace(version),
+		Capabilities:  append([]string{}, capabilities...),
+		Channels:      normalizedChannels,
+		GatewayPubKey: pubCopy,
+		AuthSeq:       authSeq,
+		UpdatedAt:     time.Now(),
+	}
+	delete(c.gatewaySeen, gatewayID)
+	if allowChanged {
+		c.persistGatewayApprovalLocked()
+		c.invalidateGatewayShadowAuthorityLocked()
+	}
+	c.gatewayMu.Unlock()
+	if allowChanged {
+		c.NotifyShadowAuthorityChanged()
+	}
+	return true
 }
 
 func (c *Controller) recordGatewaySeen(info GatewayNodeInfo) {
@@ -969,6 +1144,9 @@ func (c *Controller) approvedAliveGatewayNodesLocked(now time.Time) []GatewayNod
 
 func (c *Controller) gatewayNodeApprovedLocked(node GatewayNodeInfo) bool {
 	if strings.TrimSpace(node.Endpoint) == "" {
+		return false
+	}
+	if _, revoked := c.gatewayRevoked[strings.TrimSpace(node.GatewayID)]; revoked {
 		return false
 	}
 	approvedEndpoint, approved := c.gatewayAllow[node.GatewayID]

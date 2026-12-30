@@ -35,6 +35,7 @@ type Controller struct {
 	gatewayNodes            map[string]GatewayNodeInfo
 	gatewayAllow            map[string]string
 	gatewaySeen             map[string]GatewayNodeInfo
+	gatewayRevoked          map[string]struct{}
 	gatewayNonce            map[string]map[string]int64
 	gatewayGrantFingerprint string
 	gatewayGrantPolicyRev   uint64
@@ -255,6 +256,7 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		gatewayNodes:             make(map[string]GatewayNodeInfo),
 		gatewayAllow:             gatewayAllow,
 		gatewaySeen:              make(map[string]GatewayNodeInfo),
+		gatewayRevoked:           make(map[string]struct{}),
 		gatewayNonce:             make(map[string]map[string]int64),
 		gatewayGrantCache:        make(map[string]cachedGatewayGrant),
 		exitNodeApproved:         exitNodeApproved,
@@ -282,6 +284,10 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 	}
 	if pgStore != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), manifestShadowDBTimeout)
+		if err := ctrl.ReconcileGatewayRevocationsFromStore(ctx); err != nil {
+			cancel()
+			return nil, fmt.Errorf("reconcile gateway revocations from store: %w", err)
+		}
 		if ctrl.manifestShadow.IsEnabled() {
 			ctrl.WarmupManifestShadowHints(ctx)
 			ctrl.RestorePersistentAddressPools(ctx)
