@@ -75,8 +75,15 @@ func (c *Controller) RestorePersistentAddressPools(ctx context.Context) {
 			}
 			vip := binary.BigEndian.Uint32(addr.AsSlice())
 			if existing, ok := netInfo.Clients[vip]; !ok || existing.DeviceId == "" {
+				var name string
+				if c.um != nil {
+					if rec, found := c.um.GetAuthedDevice(authGroup, devID); found {
+						name = strings.TrimSpace(rec.DisplayName)
+					}
+				}
 				netInfo.UpsertClient(vip, ClientInfo{
 					DeviceId:      devID,
+					Name:          name,
 					NetworkKey:    inst.NetworkKey,
 					AuthGroup:     authGroup,
 					VirtualIp:     vip,
@@ -342,32 +349,40 @@ func (c *Controller) RecordNetworkRetirementRevocation(ctx context.Context, inst
 	return &rec, nil
 }
 
+func (c *Controller) gatewayRevocationSigner(issuer, gatewayID string, now time.Time) (time.Time, func(uint64) ([]byte, error)) {
+	if c == nil || c.authorityKeys == nil || !c.authorityKeys.revocation.ready() || strings.TrimSpace(issuer) == "" || strings.TrimSpace(gatewayID) == "" {
+		return time.Time{}, nil
+	}
+	effectiveUntil := now.Add(c.gatewayMgmt.authTTL + revocationClockSkewTolerance).UTC().Truncate(time.Millisecond)
+	nowMs := now.UTC().UnixMilli()
+	return effectiveUntil, func(seq uint64) ([]byte, error) {
+		_, wire, err := SignGatewayRevocation(c.authorityKeys.revocation.keyID, c.authorityKeys.revocation.privateKey, &pb.GatewayRevocationRecord{
+			SchemaVersion:        1,
+			Issuer:               issuer,
+			RevocationSeq:        seq,
+			Kind:                 pb.GatewayRevocationKind_GATEWAY_REVOCATION_KIND_GATEWAY_REVOKE,
+			GatewayId:            gatewayID,
+			EffectiveUntilUnixMs: effectiveUntil.UnixMilli(),
+			CreatedAtUnixMs:      nowMs,
+		})
+		return wire, err
+	}
+}
+
 func (c *Controller) RecordGatewayRevocation(ctx context.Context, gatewayID string) (*store.PersistedRevocationRecord, error) {
-	if c == nil || c.pgStore == nil || c.authorityKeys == nil || !c.authorityKeys.revocation.ready() {
+	if c == nil || c.pgStore == nil {
 		return nil, nil
 	}
 	issuer := c.effectiveAuthorityIssuer()
-	if issuer == "" || strings.TrimSpace(gatewayID) == "" {
+	effectiveUntil, signFn := c.gatewayRevocationSigner(issuer, gatewayID, time.Now())
+	if signFn == nil {
 		return nil, nil
 	}
-	effectiveUntil := time.Now().Add(c.gatewayMgmt.authTTL + revocationClockSkewTolerance).UTC().Truncate(time.Millisecond)
-	nowMs := time.Now().UTC().UnixMilli()
 	rec, err := c.pgStore.AllocateAndInsertRevocation(
 		ctx, issuer, "",
 		uint32(pb.GatewayRevocationKind_GATEWAY_REVOCATION_KIND_GATEWAY_REVOKE),
 		"", nil, "", 0, gatewayID, effectiveUntil,
-		func(seq uint64) ([]byte, error) {
-			_, wire, err := SignGatewayRevocation(c.authorityKeys.revocation.keyID, c.authorityKeys.revocation.privateKey, &pb.GatewayRevocationRecord{
-				SchemaVersion:        1,
-				Issuer:               issuer,
-				RevocationSeq:        seq,
-				Kind:                 pb.GatewayRevocationKind_GATEWAY_REVOCATION_KIND_GATEWAY_REVOKE,
-				GatewayId:            gatewayID,
-				EffectiveUntilUnixMs: effectiveUntil.UnixMilli(),
-				CreatedAtUnixMs:      nowMs,
-			})
-			return wire, err
-		},
+		signFn,
 	)
 	if err != nil {
 		return nil, err

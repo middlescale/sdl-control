@@ -690,24 +690,24 @@ func (c *Controller) HandlePullDeviceListPacketInNetwork(request *protocol.Packe
 		c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 		policy := c.GetNetworkPunchPolicy(routeNetworkKey)
 		annotateDeviceInfoListPunchCoordinator(policy, client, network.Clients, deviceInfoList)
-		effectiveOnDemand, odPolicy, _ := c.EvaluateEffectiveOnDemand(routeNetworkKey)
 		deviceList = &pb.DeviceList{
-			Epoch:                    uint32(network.Epoch),
-			DeviceInfoList:           deviceInfoList,
-			PunchPolicyEpoch:         policy.PunchPolicyEpoch,
-			PunchScheduleSeq:         c.nextClientPunchScheduleSeq(routeNetworkKey, selfIP),
-			DefaultPunchCoordinator:  resolveDefaultPunchCoordinator(policy, client),
-			OndemandControlEffective: effectiveOnDemand,
-			SyncPolicyEpoch:          odPolicy.SyncPolicyEpoch,
-			SyncMinIntervalSecs:      odPolicy.ControlSyncMinSecs,
-			SyncMaxIntervalSecs:      odPolicy.ControlSyncMaxSecs,
-			IdleDisconnectGraceSecs:  defaultOnDemandIdleDisconnectGraceSecs,
+			Epoch:                   uint32(network.Epoch),
+			DeviceInfoList:          deviceInfoList,
+			PunchPolicyEpoch:        policy.PunchPolicyEpoch,
+			PunchScheduleSeq:        c.nextClientPunchScheduleSeq(routeNetworkKey, selfIP),
+			DefaultPunchCoordinator: resolveDefaultPunchCoordinator(policy, client),
 		}
 		return false
 	})
 	if deviceList == nil {
 		return c.buildDisconnectPacket(request), nil
 	}
+	effectiveOnDemand, odPolicy, _ := c.EvaluateEffectiveOnDemand(routeNetworkKey)
+	deviceList.OndemandControlEffective = effectiveOnDemand
+	deviceList.SyncPolicyEpoch = odPolicy.SyncPolicyEpoch
+	deviceList.SyncMinIntervalSecs = odPolicy.ControlSyncMinSecs
+	deviceList.SyncMaxIntervalSecs = odPolicy.ControlSyncMaxSecs
+	deviceList.IdleDisconnectGraceSecs = defaultOnDemandIdleDisconnectGraceSecs
 	deviceList.GatewayAccessGrants, deviceList.GatewayPolicyRev = c.buildGatewayAccessGrantsForExistingClient(routeNetworkKey, selfIP, selfClient.DeviceId, selfClient.Capabilities)
 	deviceList.ManifestShadowHint = c.ManifestShadowHintForNetwork(routeNetworkKey, selfClient.Capabilities)
 	deviceList.ServerTimeUnixMs = time.Now().UnixMilli()
@@ -737,26 +737,88 @@ func (c *Controller) BuildPushDeviceListPacketsForAuthedDeviceChange(userID, dev
 	if userID == "" || deviceID == "" {
 		return nil, nil
 	}
-	var selectedIP uint32
-	c.nc.forEachVirtualNetworkRead("", func(_ string, network *NetworkInfo) bool {
+	type matchedTarget struct {
+		networkKey string
+		virtualIP  uint32
+	}
+	var matches []matchedTarget
+	c.nc.forEachVirtualNetworkRead("", func(networkKey string, network *NetworkInfo) bool {
 		for _, client := range network.Clients {
 			if client.UserID != userID || client.DeviceId != deviceID || !client.ControlOnline {
 				continue
 			}
-			selectedIP = client.VirtualIp
-			return false
+			matches = append(matches, matchedTarget{
+				networkKey: networkKey,
+				virtualIP:  client.VirtualIp,
+			})
 		}
 		return true
 	})
-	if selectedIP != 0 {
-		return c.BuildPushDeviceListPacketsForPeerChange(selectedIP)
+	if len(matches) == 0 {
+		return nil, nil
 	}
-	return nil, nil
+	packets := make([]*protocol.Packet, 0, len(matches))
+	for _, match := range matches {
+		batch, err := c.BuildPushDeviceListPacketsForPeerChangeInNetworkWithOptions(match.networkKey, match.virtualIP, true)
+		if err != nil {
+			return nil, err
+		}
+		packets = append(packets, batch...)
+	}
+	return packets, nil
 }
 
 func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetwork(networkKey string, changedIP uint32) ([]*protocol.Packet, error) {
-	var packets []*protocol.Packet
-	var buildErr error
+	return c.BuildPushDeviceListPacketsForPeerChangeInNetworkWithOptions(networkKey, changedIP, false)
+}
+
+type pushDeviceListSnapshot struct {
+	targetNetworkKey        string
+	targetIP                uint32
+	targetDeviceID          string
+	targetCapabilities      []string
+	epoch                   uint32
+	deviceInfoList          []*pb.DeviceInfo
+	punchPolicyEpoch        uint64
+	punchScheduleSeq        uint64
+	defaultPunchCoordinator pb.PunchCoordinatorMode
+}
+
+func (c *Controller) buildPushDeviceListPacketsFromSnapshots(snapshots []pushDeviceListSnapshot) ([]*protocol.Packet, error) {
+	if len(snapshots) == 0 {
+		return nil, nil
+	}
+	packets := make([]*protocol.Packet, 0, len(snapshots))
+	for _, snap := range snapshots {
+		gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(
+			snap.targetNetworkKey,
+			snap.targetIP,
+			snap.targetDeviceID,
+			snap.targetCapabilities,
+		)
+		packet, err := c.buildPushDeviceListPacket(
+			snap.targetNetworkKey,
+			snap.targetIP,
+			snap.epoch,
+			snap.deviceInfoList,
+			gatewayGrants,
+			gatewayPolicyRev,
+			c.ManifestShadowHintForNetwork(snap.targetNetworkKey, snap.targetCapabilities),
+			snap.punchPolicyEpoch,
+			snap.punchScheduleSeq,
+			snap.defaultPunchCoordinator,
+		)
+		if err != nil {
+			return nil, err
+		}
+		packets = append(packets, packet)
+	}
+	return packets, nil
+}
+
+func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetworkWithOptions(networkKey string, changedIP uint32, bypassOnDemandSuppression bool) ([]*protocol.Packet, error) {
+	var snapshots []pushDeviceListSnapshot
+	var changedNetworkKey string
 	found := false
 	c.nc.forEachVirtualNetworkRead(networkKey, func(_ string, network *NetworkInfo) bool {
 		changedClient, ok := network.Clients[changedIP]
@@ -767,12 +829,9 @@ func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetwork(networkKey
 		if !changedClient.ControlOnline {
 			return false
 		}
-		changedNetworkKey := clientNetworkKey(changedClient, network.Group)
-		if !c.ShouldBroadcastDeviceListOnPeerChange(changedNetworkKey) {
-			return false
-		}
+		changedNetworkKey = clientNetworkKey(changedClient, network.Group)
 		changedScope := clientNetworkScope(changedClient, network.Group)
-		packets = make([]*protocol.Packet, 0, len(network.Clients))
+		snapshots = make([]pushDeviceListSnapshot, 0, len(network.Clients))
 		for targetIP, targetClient := range network.Clients {
 			if targetIP == changedIP || !targetClient.ControlOnline {
 				continue
@@ -781,78 +840,62 @@ func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetwork(networkKey
 				continue
 			}
 			targetNetworkKey := clientNetworkKey(targetClient, network.Group)
-			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
 			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 			policy := c.GetNetworkPunchPolicy(targetNetworkKey)
 			annotateDeviceInfoListPunchCoordinator(policy, targetClient, network.Clients, deviceInfoList)
-			packet, err := c.buildPushDeviceListPacket(
-				targetNetworkKey,
-				targetIP,
-				uint32(network.Epoch),
-				deviceInfoList,
-				gatewayGrants,
-				gatewayPolicyRev,
-				c.ManifestShadowHintForNetwork(targetNetworkKey, targetClient.Capabilities),
-				policy.PunchPolicyEpoch,
-				c.nextClientPunchScheduleSeq(targetNetworkKey, targetIP),
-				resolveDefaultPunchCoordinator(policy, targetClient),
-			)
-			if err != nil {
-				buildErr = err
-				return false
-			}
-			packets = append(packets, packet)
+			snapshots = append(snapshots, pushDeviceListSnapshot{
+				targetNetworkKey:        targetNetworkKey,
+				targetIP:                targetIP,
+				targetDeviceID:          targetClient.DeviceId,
+				targetCapabilities:      append([]string(nil), targetClient.Capabilities...),
+				epoch:                   uint32(network.Epoch),
+				deviceInfoList:          deviceInfoList,
+				punchPolicyEpoch:        policy.PunchPolicyEpoch,
+				punchScheduleSeq:        c.nextClientPunchScheduleSeq(targetNetworkKey, targetIP),
+				defaultPunchCoordinator: resolveDefaultPunchCoordinator(policy, targetClient),
+			})
 		}
 		return false
 	})
-	if buildErr != nil {
-		return nil, buildErr
+	if !found || len(snapshots) == 0 {
+		return nil, nil
 	}
-	if found {
-		return packets, nil
+	// Evaluate OnDemand suppression and DB-backed grants/hints OUTSIDE VirtualNetwork.mutex
+	// to avoid recursive RLock() deadlocks when concurrent writers call VirtualNetwork.mutex.Lock().
+	if !bypassOnDemandSuppression && !c.ShouldBroadcastDeviceListOnPeerChange(changedNetworkKey) {
+		return nil, nil
 	}
-	return nil, nil
+	return c.buildPushDeviceListPacketsFromSnapshots(snapshots)
 }
 
 func (c *Controller) BuildPushDeviceListPacketsForGatewayChange() ([]*protocol.Packet, error) {
-	var packets []*protocol.Packet
-	var buildErr error
+	var snapshots []pushDeviceListSnapshot
 	c.nc.forEachVirtualNetworkRead("", func(_ string, network *NetworkInfo) bool {
 		for targetIP, targetClient := range network.Clients {
 			if !targetClient.ControlOnline {
 				continue
 			}
 			targetNetworkKey := clientNetworkKey(targetClient, network.Group)
-			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
 			deviceInfoList := buildDeviceInfoList(network.Clients, targetIP)
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 			policy := c.GetNetworkPunchPolicy(targetNetworkKey)
 			annotateDeviceInfoListPunchCoordinator(policy, targetClient, network.Clients, deviceInfoList)
-			packet, err := c.buildPushDeviceListPacket(
-				targetNetworkKey,
-				targetIP,
-				uint32(network.Epoch),
-				deviceInfoList,
-				gatewayGrants,
-				gatewayPolicyRev,
-				c.ManifestShadowHintForNetwork(targetNetworkKey, targetClient.Capabilities),
-				policy.PunchPolicyEpoch,
-				c.nextClientPunchScheduleSeq(targetNetworkKey, targetIP),
-				resolveDefaultPunchCoordinator(policy, targetClient),
-			)
-			if err != nil {
-				buildErr = err
-				return false
-			}
-			packets = append(packets, packet)
+			snapshots = append(snapshots, pushDeviceListSnapshot{
+				targetNetworkKey:        targetNetworkKey,
+				targetIP:                targetIP,
+				targetDeviceID:          targetClient.DeviceId,
+				targetCapabilities:      append([]string(nil), targetClient.Capabilities...),
+				epoch:                   uint32(network.Epoch),
+				deviceInfoList:          deviceInfoList,
+				punchPolicyEpoch:        policy.PunchPolicyEpoch,
+				punchScheduleSeq:        c.nextClientPunchScheduleSeq(targetNetworkKey, targetIP),
+				defaultPunchCoordinator: resolveDefaultPunchCoordinator(policy, targetClient),
+			})
 		}
 		return true
 	})
-	if buildErr != nil {
-		return nil, buildErr
-	}
-	return packets, nil
+	return c.buildPushDeviceListPacketsFromSnapshots(snapshots)
 }
 
 func (c *Controller) BuildPushDeviceListPacketsForGatewayChangeIfNeeded() ([]*protocol.Packet, error) {

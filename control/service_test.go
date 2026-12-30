@@ -1525,6 +1525,205 @@ func TestBuildDNSSnapshotReturnsRecords(t *testing.T) {
 	}
 }
 
+func TestBuildDNSSnapshotFallsBackToPersistedDisplayNameForRestoredDormantClient(t *testing.T) {
+	ctrl := newControllerWithConfig(t, &config.Config{
+		DefaultDomain: "ms.net",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"marketing": {Gateway: net.ParseIP("10.27.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+		DefaultGatewayID:    "gw-default",
+		GatewayTicketSecret: testGatewayTicketSecret,
+	})
+	defer ctrl.Stop()
+
+	if _, err := ctrl.um.CreateUserWithID("u-dns", "ms.net", "marketing.ms.net"); err != nil {
+		t.Fatalf("CreateUserWithID failed: %v", err)
+	}
+	ticket, err := ctrl.um.IssueDeviceTicket("u-dns", "marketing.ms.net", time.Hour)
+	if err != nil {
+		t.Fatalf("IssueDeviceTicket failed: %v", err)
+	}
+	if _, err := ctrl.um.AuthDevice("u-dns", "marketing.ms.net", "itest-control-3", ticket.Ticket, make([]byte, 32)); err != nil {
+		t.Fatalf("AuthDevice failed: %v", err)
+	}
+	if _, err := ctrl.um.AssignAuthedDeviceDisplayName("marketing.ms.net", "itest-control-3", "control-client-3"); err != nil {
+		t.Fatalf("AssignAuthedDeviceDisplayName failed: %v", err)
+	}
+
+	// Simulate a Control restart where RestorePersistentAddressPools populated an
+	// offline/Dormant member entry before the client reconnected.
+	vip := util.IpToUint32(net.ParseIP("10.27.0.2"))
+	ctrl.nc.VirtualNetwork.mutex.Lock()
+	netInfo := NewNetworkInfo("marketing.ms.net", net.CIDRMask(24, 32), net.ParseIP("10.27.0.1"), nil)
+	netInfo.UpsertClient(vip, ClientInfo{
+		DeviceId:      "itest-control-3",
+		Name:          "",
+		NetworkKey:    "marketing.ms.net",
+		AuthGroup:     "marketing.ms.net",
+		VirtualIp:     vip,
+		ControlOnline: false,
+	})
+	ctrl.nc.VirtualNetwork.data["marketing.ms.net"] = netInfo
+	ctrl.nc.VirtualNetwork.mutex.Unlock()
+
+	snapshot, err := ctrl.BuildDNSSnapshot("ms.net", "")
+	if err != nil {
+		t.Fatalf("BuildDNSSnapshot failed: %v", err)
+	}
+	if len(snapshot.Records) != 1 {
+		t.Fatalf("expected 1 DNS record, got %+v", snapshot.Records)
+	}
+	if snapshot.Records[0].FQDN != "control-client-3.marketing.ms.net" {
+		t.Fatalf("expected persisted display-name FQDN control-client-3.marketing.ms.net, got %+v", snapshot.Records[0])
+	}
+	if snapshot.Records[0].VirtualIP != "10.27.0.2" {
+		t.Fatalf("expected virtual ip 10.27.0.2, got %+v", snapshot.Records[0])
+	}
+}
+
+func TestListDevicesPrefersPersistedDisplayNameAfterRenameBeforeRestart(t *testing.T) {
+	ctrl := newControllerWithConfig(t, &config.Config{
+		DefaultDomain: "ms.net",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+		DefaultGatewayID:    "gw-default",
+		GatewayTicketSecret: testGatewayTicketSecret,
+	})
+	defer ctrl.Stop()
+
+	if _, err := ctrl.um.CreateUserWithID("u-rename", "ms.net", "sales.ms.net"); err != nil {
+		t.Fatalf("CreateUserWithID failed: %v", err)
+	}
+	ticket, err := ctrl.um.IssueDeviceTicket("u-rename", "sales.ms.net", time.Hour)
+	if err != nil {
+		t.Fatalf("IssueDeviceTicket failed: %v", err)
+	}
+	if _, err := ctrl.um.AuthDevice("u-rename", "sales.ms.net", "dev-rename-1", ticket.Ticket, make([]byte, 32)); err != nil {
+		t.Fatalf("AuthDevice failed: %v", err)
+	}
+	if err := ctrl.UMSetAuthedDeviceDisplayName("sales.ms.net", "dev-rename-1", "fresh-rename"); err != nil {
+		t.Fatalf("UMSetAuthedDeviceDisplayName failed: %v", err)
+	}
+
+	vip := util.IpToUint32(net.ParseIP("10.26.0.2"))
+	ctrl.nc.VirtualNetwork.mutex.Lock()
+	netInfo := NewNetworkInfo("sales.ms.net", net.CIDRMask(24, 32), net.ParseIP("10.26.0.1"), nil)
+	netInfo.UpsertClient(vip, ClientInfo{
+		DeviceId:      "dev-rename-1",
+		Name:          "control-client-1",
+		NetworkKey:    "sales.ms.net",
+		AuthGroup:     "sales.ms.net",
+		VirtualIp:     vip,
+		ControlOnline: true,
+	})
+	ctrl.nc.VirtualNetwork.data["sales.ms.net"] = netInfo
+	ctrl.nc.VirtualNetwork.mutex.Unlock()
+
+	devices := ctrl.ListDevices("u-rename")
+	if len(devices) != 1 || devices[0].Name != "fresh-rename" {
+		t.Fatalf("expected persisted renamed name fresh-rename, got %+v", devices)
+	}
+}
+
+func TestBuildPushDeviceListPacketsForAuthedDeviceChangeTargetsExactNetworkOnSharedVIP(t *testing.T) {
+	ctrl := newControllerWithConfig(t, &config.Config{
+		DefaultDomain: "ms.net",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"user": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+		DefaultGatewayID:    "gw-default",
+		GatewayTicketSecret: testGatewayTicketSecret,
+	})
+	defer ctrl.Stop()
+
+	vip1 := util.IpToUint32(net.ParseIP("10.26.0.2"))
+	vip2 := util.IpToUint32(net.ParseIP("10.26.0.3"))
+	netAKey := NewNetworkIdentity("user.ms.net", "sdl-alpha").Key()
+	netBKey := NewNetworkIdentity("user.ms.net", "sdl-beta").Key()
+	if netAKey == netBKey || !strings.HasPrefix(netAKey, personalNetworkPrefix) || !strings.HasPrefix(netBKey, personalNetworkPrefix) {
+		t.Fatalf("expected distinct personal network keys, got %q and %q", netAKey, netBKey)
+	}
+
+	ctrl.nc.VirtualNetwork.mutex.Lock()
+	netA := NewNetworkInfo(netAKey, net.CIDRMask(24, 32), net.ParseIP("10.26.0.1"), nil)
+	netA.UpsertClient(vip1, ClientInfo{
+		UserID:        "sdl-alpha",
+		DeviceId:      "dev-a1",
+		Name:          "a1",
+		NetworkKey:    netAKey,
+		AuthGroup:     "user.ms.net",
+		VirtualIp:     vip1,
+		ControlOnline: true,
+	})
+	netA.UpsertClient(vip2, ClientInfo{
+		UserID:        "sdl-alpha",
+		DeviceId:      "dev-a2",
+		Name:          "a2",
+		NetworkKey:    netAKey,
+		AuthGroup:     "user.ms.net",
+		VirtualIp:     vip2,
+		ControlOnline: true,
+	})
+	netB := NewNetworkInfo(netBKey, net.CIDRMask(24, 32), net.ParseIP("10.26.0.1"), nil)
+	netB.UpsertClient(vip1, ClientInfo{
+		UserID:        "sdl-beta",
+		DeviceId:      "dev-b1",
+		Name:          "b1",
+		NetworkKey:    netBKey,
+		AuthGroup:     "user.ms.net",
+		VirtualIp:     vip1,
+		ControlOnline: true,
+	})
+	netB.UpsertClient(vip2, ClientInfo{
+		UserID:        "sdl-beta",
+		DeviceId:      "dev-b2",
+		Name:          "b2",
+		NetworkKey:    netBKey,
+		AuthGroup:     "user.ms.net",
+		VirtualIp:     vip2,
+		ControlOnline: true,
+	})
+	ctrl.nc.VirtualNetwork.data[netAKey] = netA
+	ctrl.nc.VirtualNetwork.data[netBKey] = netB
+	ctrl.nc.VirtualNetwork.mutex.Unlock()
+
+	for _, tc := range []struct {
+		userID   string
+		deviceID string
+		wantNet  string
+	}{
+		{userID: "sdl-alpha", deviceID: "dev-a1", wantNet: netAKey},
+		{userID: "sdl-beta", deviceID: "dev-b1", wantNet: netBKey},
+	} {
+		packets, err := ctrl.BuildPushDeviceListPacketsForAuthedDeviceChange(tc.userID, tc.deviceID)
+		if err != nil {
+			t.Fatalf("BuildPushDeviceListPacketsForAuthedDeviceChange(%s) failed: %v", tc.userID, err)
+		}
+		if len(packets) != 1 {
+			t.Fatalf("expected 1 push packet for peer in %s, got %d", tc.wantNet, len(packets))
+		}
+		if packets[0].RouteNetworkKey != tc.wantNet {
+			t.Fatalf("expected push targeted to %q, got %q", tc.wantNet, packets[0].RouteNetworkKey)
+		}
+		if util.IpToUint32(packets[0].DstIP) != vip2 {
+			t.Fatalf("expected push DstIP=10.26.0.3, got %s", packets[0].DstIP)
+		}
+	}
+}
+
 func TestBuildDNSSnapshotEpochIgnoresReachabilityState(t *testing.T) {
 	ctrl := newControllerWithConfig(t, &config.Config{
 		DefaultDomain: "ms.net",

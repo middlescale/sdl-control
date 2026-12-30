@@ -20,6 +20,7 @@ import (
 	"sdl-control/control/store"
 	"sdl-control/protocol"
 	"sdl-control/protocol/pb"
+	"sdl-control/util"
 )
 
 type phase1BVectorFile struct {
@@ -771,5 +772,521 @@ func TestPhase1BRebindLookupFailureFailsClosedPostgres(t *testing.T) {
 		retainExisting:     true,
 	}); len(grants) != 0 {
 		t.Fatalf("expected 0 grants when rebind lookup fails, got %+v", grants)
+	}
+}
+
+func TestP503RetainsApprovedV2GatewayGrantAcrossLeaseExpiryUntilDelisted(t *testing.T) {
+	t.Setenv("GATEWAY_STORE_JSON_PATH", filepath.Join(t.TempDir(), "gateways.json"))
+	cfg := &config.Config{
+		Gateway:          net.ParseIP("10.26.0.1"),
+		Netmask:          "255.255.255.0",
+		DefaultDomain:    "ms.net",
+		DefaultGatewayID: "gw-1",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+	}
+	ctrl, err := NewController(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw1Priv := deterministicKey(0x71)
+	gw2Priv := deterministicKey(0x72)
+	gw1Ch := &pb.GatewayChannel{Kind: pb.GatewayChannelKind_GATEWAY_CHANNEL_QUIC, Addr: "quic://gw1.local:29900"}
+	gw2Ch := &pb.GatewayChannel{Kind: pb.GatewayChannelKind_GATEWAY_CHANNEL_QUIC, Addr: "quic://gw2.local:29900"}
+	gwCaps := []string{"quic_stream_relay_v1", GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability}
+	ctrl.ApproveGatewayNode("gw-1", "gw1.local:29900")
+	ctrl.ApproveGatewayNode("gw-2", "gw2.local:29900")
+	ctrl.RegisterGatewayNodeWithIdentity("gw-1", "gw1.local:29900", "0.4.1", gwCaps, []*pb.GatewayChannel{gw1Ch}, gw1Priv.Public().(ed25519.PublicKey), 1)
+	ctrl.RegisterGatewayNodeWithIdentity("gw-2", "gw2.local:29900", "0.4.1", gwCaps, []*pb.GatewayChannel{gw2Ch}, gw2Priv.Public().(ed25519.PublicKey), 1)
+
+	now := time.Now()
+	const ticketMode = "v2:3"
+
+	ctrl.gatewayMu.Lock()
+	node2 := ctrl.gatewayNodes["gw-2"]
+	cacheKey := gatewayGrantCacheKey("sales.ms.net", 0x0a1a0002, "dev-1", "gw-2") + "|" + ticketMode
+	ctrl.gatewayGrantCache[cacheKey] = cachedGatewayGrant{
+		gatewayID:       "gw-2",
+		nodeFingerprint: gatewayGrantNodeFingerprint(node2) + "|" + ticketMode,
+		expireUnixMs:    now.Add(5 * time.Minute).UnixMilli(),
+		grant: &pb.GatewayAccessGrant{
+			GatewayId:          "gw-2",
+			TicketExpireUnixMs: now.Add(5 * time.Minute).UnixMilli(),
+			HardExpireUnixMs:   now.Add(5 * time.Minute).UnixMilli(),
+			GatewayChannel:     cloneGatewayChannel(gw2Ch),
+		},
+	}
+	// Expire gw-2's report lease while keeping it approved.
+	node2.UpdatedAt = now.Add(-gatewayNodeLease - time.Minute)
+	ctrl.gatewayNodes["gw-2"] = node2
+	alive := ctrl.approvedAliveGatewayNodesLocked(now)
+	if len(alive) != 1 || alive[0].GatewayID != "gw-1" {
+		ctrl.gatewayMu.Unlock()
+		t.Fatalf("expected only gw-1 alive after lease expiry, got %+v", alive)
+	}
+	retained := ctrl.retainedGatewayAccessGrantsLocked("sales.ms.net", 0x0a1a0002, "dev-1", ticketMode, alive, 9, now)
+	if len(retained) != 1 || retained[0].GetGatewayId() != "gw-2" || retained[0].GetPolicyRev() != 9 {
+		ctrl.gatewayMu.Unlock()
+		t.Fatalf("expected gw-2 V2 grant to be retained across report lease expiry, got %+v", retained)
+	}
+	// Different binding revision MUST NOT retain old cached grant.
+	wrongBinding := ctrl.retainedGatewayAccessGrantsLocked("sales.ms.net", 0x0a1a0002, "dev-1", "v2:4", alive, 9, now)
+	ctrl.gatewayMu.Unlock()
+	if len(wrongBinding) != 0 {
+		t.Fatalf("expected 0 retained grants for newer binding revision, got %+v", wrongBinding)
+	}
+
+	// Delisting gw-2 MUST immediately stop retaining it.
+	if err := ctrl.DelistGatewayNodeByID("gw-2"); err != nil {
+		t.Fatalf("DelistGatewayNodeByID: %v", err)
+	}
+	ctrl.gatewayMu.Lock()
+	afterDelist := ctrl.retainedGatewayAccessGrantsLocked("sales.ms.net", 0x0a1a0002, "dev-1", ticketMode, alive, 10, now)
+	ctrl.gatewayMu.Unlock()
+	if len(afterDelist) != 0 {
+		t.Fatalf("expected 0 retained grants after delisting gw-2, got %+v", afterDelist)
+	}
+}
+
+func TestRestoredChannelsFromAuthorizationPreservesTransportKinds(t *testing.T) {
+	udpKey := make([]byte, 32)
+	udpKey[0] = 0x55
+	origUDP := &pb.GatewayChannel{
+		Kind:         pb.GatewayChannelKind_GATEWAY_CHANNEL_UDP,
+		Addr:         "udp://gateway2.middlescale.net:29901",
+		UdpPublicKey: udpKey,
+		UdpKeyId:     "k-udp-1",
+	}
+	udpCh := restoredChannelsFromAuthorization(store.GatewayAuthorizationRecord{
+		GatewayID:    "gw-udp",
+		Endpoint:     primaryGatewayEndpoint([]*pb.GatewayChannel{origUDP}),
+		UDPPublicKey: udpKey,
+		UDPKeyID:     "k-udp-1",
+		Capabilities: []string{capabilityGatewayUDPV2},
+		Channels:     persistedChannelsFromProto([]*pb.GatewayChannel{origUDP}),
+		Approved:     true,
+	})
+	if len(udpCh) != 1 || udpCh[0].GetKind() != pb.GatewayChannelKind_GATEWAY_CHANNEL_UDP || udpCh[0].GetAddr() != "udp://gateway2.middlescale.net:29901" || udpCh[0].GetUdpKeyId() != "k-udp-1" {
+		t.Fatalf("unexpected restored UDP channel: %+v", udpCh)
+	}
+
+	// Real database rows store primaryGatewayEndpoint() ("gw.example.com:443"),
+	// which strips https:// and the /gateway path. Persisted Channels must still
+	// restore the full HTTPS transport, path, and ServerName across Control restarts
+	// (rather than mis-restoring the gateway as QUIC).
+	origHTTPS := &pb.GatewayChannel{
+		Kind:       pb.GatewayChannelKind_GATEWAY_CHANNEL_HTTPS,
+		Addr:       "https://gw.example.com:443/gateway",
+		ServerName: "edge-sni.example.com",
+	}
+	simplifiedEndpoint := primaryGatewayEndpoint([]*pb.GatewayChannel{origHTTPS})
+	if simplifiedEndpoint != "gw.example.com:443" {
+		t.Fatalf("expected simplified endpoint gw.example.com:443, got %q", simplifiedEndpoint)
+	}
+	persistedHTTPS := persistedChannelsFromProto([]*pb.GatewayChannel{origHTTPS})
+	httpsCh := restoredChannelsFromAuthorization(store.GatewayAuthorizationRecord{
+		GatewayID: "gw-https",
+		Endpoint:  simplifiedEndpoint,
+		Channels:  persistedHTTPS,
+		Approved:  true,
+	})
+	if len(httpsCh) != 1 ||
+		httpsCh[0].GetKind() != pb.GatewayChannelKind_GATEWAY_CHANNEL_HTTPS ||
+		httpsCh[0].GetAddr() != "https://gw.example.com:443/gateway" ||
+		httpsCh[0].GetServerName() != "edge-sni.example.com" {
+		t.Fatalf("unexpected restored HTTPS channel from simplified DB endpoint: %+v", httpsCh)
+	}
+
+	// Simulate Control restart hydrating the restored HTTPS GatewayNodeInfo with
+	// UpdatedAt == zero (not yet reconnected) and verify V2 grant issuance retains
+	// the exact HTTPS channel instead of falling back to QUIC.
+	ticketPriv := deterministicKey(0x61)
+	gwPriv := deterministicKey(0x62)
+	devPriv := deterministicKey(0x63)
+	t.Setenv("SDL_MANIFEST_SHADOW_ISSUER", "control.test")
+	t.Setenv("SDL_GATEWAY_TICKET_KEY_ID", "tk-1")
+	t.Setenv("SDL_GATEWAY_TICKET_PRIVATE_KEY", hex.EncodeToString(ticketPriv.Seed()))
+	t.Setenv("GATEWAY_STORE_JSON_PATH", filepath.Join(t.TempDir(), "gateways.json"))
+
+	ctrl, err := NewController(&config.Config{
+		Gateway:       net.ParseIP("10.26.0.1"),
+		Netmask:       "255.255.255.0",
+		DefaultDomain: "ms.net",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.Stop()
+
+	now := time.Now()
+	restoredNode := GatewayNodeInfo{
+		GatewayID:     "gw-https",
+		Endpoint:      simplifiedEndpoint,
+		Capabilities:  []string{"https_tunnel_relay_v1", GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability},
+		Channels:      httpsCh,
+		GatewayPubKey: gwPriv.Public().(ed25519.PublicKey),
+		AuthSeq:       1,
+		UpdatedAt:     time.Time{}, // restored from DB after restart, mgmt stream not yet reconnected
+	}
+	authCtx := gatewayGrantAuthorityContext{
+		authorityEnabled:       true,
+		issuer:                 "control.test",
+		instanceIDBytes:        bytes.Repeat([]byte{0x42}, 16),
+		hasBinding:             true,
+		bindingRevision:        1,
+		bindingAuthorizedUntil: now.Add(time.Hour),
+		devicePubKey:           devPriv.Public().(ed25519.PublicKey),
+	}
+	ctrl.gatewayMu.Lock()
+	grant, _ := ctrl.gatewayAccessGrantForNodeLocked(
+		"sales.ms.net",
+		util.IpToUint32(net.ParseIP("10.26.0.2")),
+		"dev-https-restart",
+		restoredNode,
+		1,
+		now.Add(time.Hour).UnixMilli(),
+		now.Add(30*time.Minute).UnixMilli(),
+		3600,
+		300,
+		1,
+		gatewayGrantBuildOptions{
+			retainExisting:     true,
+			clientCapabilities: []string{GatewayTicketV2Capability},
+		},
+		authCtx,
+		now,
+	)
+	ctrl.gatewayMu.Unlock()
+	if grant == nil {
+		t.Fatalf("expected retained HTTPS gateway grant after restart, got nil")
+	}
+	gotCh := grant.GetGatewayChannel()
+	if gotCh == nil ||
+		gotCh.GetKind() != pb.GatewayChannelKind_GATEWAY_CHANNEL_HTTPS ||
+		gotCh.GetAddr() != "https://gw.example.com:443/gateway" ||
+		gotCh.GetServerName() != "edge-sni.example.com" {
+		t.Fatalf("expected retained grant to keep HTTPS channel, got %+v", gotCh)
+	}
+}
+
+func TestGatewayHeartbeatDoesNotResurrectDelistedGateway(t *testing.T) {
+	t.Setenv("GATEWAY_STORE_JSON_PATH", filepath.Join(t.TempDir(), "gateways.json"))
+	ctrl, err := NewController(&config.Config{
+		Gateway:          net.ParseIP("10.26.0.1"),
+		Netmask:          "255.255.255.0",
+		DefaultDomain:    "ms.net",
+		DefaultGatewayID: "gw-default",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.Stop()
+
+	gwPriv := deterministicKey(0x81)
+	gwPub := gwPriv.Public().(ed25519.PublicKey)
+	ch := &pb.GatewayChannel{
+		Kind:       pb.GatewayChannelKind_GATEWAY_CHANNEL_HTTPS,
+		Addr:       "https://gw-hb.example.com:443/gateway",
+		ServerName: "gw-hb.example.com",
+	}
+	caps := []string{"https_tunnel_relay_v1", GatewayMgmtStreamCapability, GatewayInstanceIsolationCapability}
+	endpoint := primaryGatewayEndpoint([]*pb.GatewayChannel{ch})
+	ctrl.ApproveGatewayNode("gw-hb", endpoint)
+	if !ctrl.registerApprovedGatewayNodeWithIdentity("gw-hb", endpoint, "1.0.0", caps, []*pb.GatewayChannel{ch}, gwPub, 1) {
+		t.Fatalf("expected approved gateway registration to succeed")
+	}
+
+	// Simulate admin delist removing gw-hb from gatewayAllow/gatewayNodes.
+	if err := ctrl.DelistGatewayNodeByID("gw-hb"); err != nil {
+		t.Fatalf("DelistGatewayNodeByID: %v", err)
+	}
+	// Re-enlisting a revoked gateway_id must be rejected cleanly.
+	if err := ctrl.ApproveGatewayNodeByID("gw-hb"); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Fatalf("expected ApproveGatewayNodeByID on revoked gateway to fail with revoked error, got %v", err)
+	}
+
+	// Direct guard: registerApprovedGatewayNodeWithIdentity must NOT re-add to gatewayAllow or gatewayNodes.
+	if ctrl.registerApprovedGatewayNodeWithIdentity("gw-hb", endpoint, "1.0.0", caps, []*pb.GatewayChannel{ch}, gwPub, 1) {
+		t.Fatalf("expected delisted gateway registration to be rejected")
+	}
+	ctrl.gatewayMu.RLock()
+	_, inAllow := ctrl.gatewayAllow["gw-hb"]
+	_, inNodes := ctrl.gatewayNodes["gw-hb"]
+	ctrl.gatewayMu.RUnlock()
+	if inAllow || inNodes {
+		t.Fatalf("delisted gateway was resurrected in memory: allow=%v nodes=%v", inAllow, inNodes)
+	}
+
+	// Heartbeat on an existing stream for the delisted gateway must return Ok=false and keep it out of memory.
+	hbPayload, err := proto.Marshal(&pb.GatewayMgmtHeartbeat{
+		GatewayId:      "gw-hb",
+		GatewayChannel: ch,
+		Capabilities:   caps,
+		GatewayVersion: "1.0.0",
+	})
+	if err != nil {
+		t.Fatalf("marshal heartbeat: %v", err)
+	}
+	state := &GatewayMgmtConnState{
+		StreamKey: "stream-hb-1",
+		GatewayID: "gw-hb",
+		Session: &gatewayMgmtSession{
+			gatewayID:     "gw-hb",
+			gatewayPubKey: gwPub,
+		},
+	}
+	ackPkt, _, err := ctrl.HandleGatewayMgmtHeartbeatPacket(&protocol.Packet{
+		Ver:      protocol.V3,
+		Proto:    protocol.ProtocolService,
+		AppProto: protocol.AppProtoGatewayMgmtHeartbeat,
+		SrcIP:    net.ParseIP("127.0.0.1"),
+		DstIP:    net.ParseIP("127.0.0.1"),
+		Payload:  hbPayload,
+	}, state)
+	if err != nil {
+		t.Fatalf("HandleGatewayMgmtHeartbeatPacket: %v", err)
+	}
+	var ack pb.GatewayMgmtHeartbeatAck
+	if err := proto.Unmarshal(ackPkt.Payload, &ack); err != nil {
+		t.Fatalf("unmarshal ack: %v", err)
+	}
+	if ack.GetOk() {
+		t.Fatalf("expected delisted gateway heartbeat to be rejected, got ok=true reason=%q", ack.GetReason())
+	}
+	ctrl.gatewayMu.RLock()
+	_, inAllow = ctrl.gatewayAllow["gw-hb"]
+	_, inNodes = ctrl.gatewayNodes["gw-hb"]
+	ctrl.gatewayMu.RUnlock()
+	if inAllow || inNodes {
+		t.Fatalf("heartbeat resurrected delisted gateway in memory: allow=%v nodes=%v", inAllow, inNodes)
+	}
+}
+
+func TestDelistGatewayNodeByIDFailsOnDBPersistenceErrorPostgres(t *testing.T) {
+	url := os.Getenv("SDL_TEST_DISPOSABLE_POSTGRES_URL")
+	if url == "" {
+		t.Skip("requires a disposable PostgreSQL database")
+	}
+	db, err := store.Open(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ApplyMigrations(); err != nil {
+		t.Fatal(err)
+	}
+
+	manifestPriv := deterministicKey(0x21)
+	ticketPriv := deterministicKey(0x22)
+	gwAuthPriv := deterministicKey(0x23)
+	revPriv := deterministicKey(0x24)
+	t.Setenv("SDL_MANIFEST_SHADOW_ISSUER", "delist-persist-test")
+	t.Setenv("SDL_MANIFEST_SHADOW_NETWORKS", "*")
+	t.Setenv("SDL_MANIFEST_SHADOW_ENABLED", "1")
+	t.Setenv("SDL_MANIFEST_SHADOW_KEY_ID", "man-k1")
+	t.Setenv("SDL_MANIFEST_SHADOW_PRIVATE_KEY", hex.EncodeToString(manifestPriv.Seed()))
+	t.Setenv("SDL_GATEWAY_TICKET_KEY_ID", "tkt-k1")
+	t.Setenv("SDL_GATEWAY_TICKET_PRIVATE_KEY", hex.EncodeToString(ticketPriv.Seed()))
+	t.Setenv("SDL_GATEWAY_AUTH_KEY_ID", "gwa-k1")
+	t.Setenv("SDL_GATEWAY_AUTH_PRIVATE_KEY", hex.EncodeToString(gwAuthPriv.Seed()))
+	t.Setenv("SDL_REVOCATION_KEY_ID", "rev-k1")
+	t.Setenv("SDL_REVOCATION_PRIVATE_KEY", hex.EncodeToString(revPriv.Seed()))
+	t.Setenv("GATEWAY_STORE_JSON_PATH", filepath.Join(t.TempDir(), "gateways.json"))
+
+	ctrl, err := NewController(&config.Config{
+		Gateway:          net.ParseIP("10.26.0.1"),
+		Netmask:          "255.255.255.0",
+		DefaultDomain:    "ms.net",
+		DefaultGatewayID: "gw-default",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+	}, db.DB())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctrl.Stop()
+
+	gwPriv := deterministicKey(0x25)
+	gwPub := gwPriv.Public().(ed25519.PublicKey)
+	ch := &pb.GatewayChannel{
+		Kind:       pb.GatewayChannelKind_GATEWAY_CHANNEL_HTTPS,
+		Addr:       "https://gw-delist.example.com:443/gateway",
+		ServerName: "gw-delist.example.com",
+	}
+	endpoint := primaryGatewayEndpoint([]*pb.GatewayChannel{ch})
+	ctrl.ApproveGatewayNode("gw-delist-ok", endpoint)
+	ctrl.ApproveGatewayNode("gw-delist-fail", "gw-fail.example.com:443")
+	ctx := context.Background()
+	for _, item := range []struct {
+		id string
+		ep string
+	}{
+		{"gw-delist-ok", endpoint},
+		{"gw-delist-fail", "gw-fail.example.com:443"},
+	} {
+		if _, err := db.UpsertGatewayAuthorization(ctx, store.GatewayAuthorizationRecord{
+			Issuer:        "delist-persist-test",
+			GatewayID:     item.id,
+			Endpoint:      item.ep,
+			GatewayPubKey: gwPub,
+			Capabilities:  []string{"https_tunnel_relay_v1"},
+			AuthSeq:       1,
+			Approved:      true,
+		}); err != nil {
+			t.Fatalf("seed %s: %v", item.id, err)
+		}
+	}
+
+	// 1. Healthy DB delist must persist approved=false and revoked_at!=nil.
+	if err := ctrl.DelistGatewayNodeByID("gw-delist-ok"); err != nil {
+		t.Fatalf("DelistGatewayNodeByID(gw-delist-ok) failed: %v", err)
+	}
+	rec, err := db.GetGatewayAuthorization(ctx, "delist-persist-test", "gw-delist-ok")
+	if err != nil {
+		t.Fatalf("GetGatewayAuthorization: %v", err)
+	}
+	if rec.Approved || rec.RevokedAt == nil {
+		t.Fatalf("expected DB row to be revoked, got approved=%v revoked_at=%v", rec.Approved, rec.RevokedAt)
+	}
+	// Re-enlisting a DB-revoked gateway must be rejected even if in-memory cache was cleared (e.g. after restart).
+	ctrl.gatewayMu.Lock()
+	delete(ctrl.gatewayRevoked, "gw-delist-ok")
+	ctrl.gatewaySeen["gw-delist-ok"] = GatewayNodeInfo{GatewayID: "gw-delist-ok", Endpoint: endpoint}
+	ctrl.gatewayMu.Unlock()
+	if err := ctrl.ApproveGatewayNodeByID("gw-delist-ok"); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Fatalf("expected ApproveGatewayNodeByID on DB-revoked gateway to fail with revoked error, got %v", err)
+	}
+
+	// Simulate stale gateways.json retaining gw-delist-ok across Control restart:
+	// startup reconciliation MUST scrub it using PostgreSQL revocation state.
+	staleJSONPath := filepath.Join(t.TempDir(), "stale-gateways.json")
+	if err := os.WriteFile(staleJSONPath, []byte(`{"approved":{"gw-delist-ok":"`+endpoint+`"}}`), 0o600); err != nil {
+		t.Fatalf("write stale gateways.json: %v", err)
+	}
+	t.Setenv("GATEWAY_STORE_JSON_PATH", staleJSONPath)
+	restarted, err := NewController(&config.Config{
+		Gateway:          net.ParseIP("10.26.0.1"),
+		Netmask:          "255.255.255.0",
+		DefaultDomain:    "ms.net",
+		DefaultGatewayID: "gw-default",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+	}, db.DB())
+	if err != nil {
+		t.Fatalf("NewController(restarted): %v", err)
+	}
+	defer restarted.Stop()
+	restarted.gatewayMu.RLock()
+	_, staleAllowed := restarted.gatewayAllow["gw-delist-ok"]
+	_, staleRevoked := restarted.gatewayRevoked["gw-delist-ok"]
+	restarted.gatewayMu.RUnlock()
+	if staleAllowed || !staleRevoked {
+		t.Fatalf("expected restart to reconcile DB revocation over stale gateways.json: allowed=%v revoked=%v", staleAllowed, staleRevoked)
+	}
+	if err := restarted.ApproveGatewayNodeByID("gw-delist-ok"); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Fatalf("expected restarted ApproveGatewayNodeByID on DB-revoked gateway to fail, got %v", err)
+	}
+
+	// Reconfiguring a previously revoked gateway as default_gateway_id MUST be rejected on startup.
+	if _, err := NewController(&config.Config{
+		Gateway:          net.ParseIP("10.26.0.1"),
+		Netmask:          "255.255.255.0",
+		DefaultDomain:    "ms.net",
+		DefaultGatewayID: "gw-delist-ok",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+	}, db.DB()); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Fatalf("expected startup with revoked default_gateway_id to fail, got %v", err)
+	}
+
+	// 1b. Delisting a gateway that has never connected yet must write a revoked
+	// tombstone in DB so racing first-time auth cannot insert approved=true.
+	ctrl.ApproveGatewayNode("gw-never-authed", "never.example.com:443")
+	if err := ctrl.DelistGatewayNodeByID("gw-never-authed"); err != nil {
+		t.Fatalf("DelistGatewayNodeByID(gw-never-authed) failed: %v", err)
+	}
+	tombstone, err := db.GetGatewayAuthorization(ctx, "delist-persist-test", "gw-never-authed")
+	if err != nil {
+		t.Fatalf("GetGatewayAuthorization(gw-never-authed): %v", err)
+	}
+	if tombstone.Approved || tombstone.RevokedAt == nil {
+		t.Fatalf("expected revoked tombstone for never-authed gateway, got %+v", tombstone)
+	}
+	inserted, err := db.InsertGatewayAuthorizationIfAbsent(ctx, store.GatewayAuthorizationRecord{
+		Issuer:        "delist-persist-test",
+		GatewayID:     "gw-never-authed",
+		Endpoint:      "never.example.com:443",
+		GatewayPubKey: gwPub,
+		Capabilities:  []string{"https_tunnel_relay_v1"},
+		AuthSeq:       1,
+		Approved:      true,
+	})
+	if err != nil || inserted {
+		t.Fatalf("racing first-time auth must be blocked by tombstone: inserted=%v err=%v", inserted, err)
+	}
+
+	// 2. Step-2 revocation table failure MUST roll back step-1 DB write AND fail delist.
+	if _, err := db.DB().ExecContext(ctx, `ALTER TABLE um_revocations RENAME TO um_revocations_hidden`); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.DelistGatewayNodeByID("gw-delist-fail"); err == nil {
+		t.Fatalf("expected DelistGatewayNodeByID to fail when um_revocations write fails, got nil")
+	}
+	if _, err := db.DB().ExecContext(ctx, `ALTER TABLE um_revocations_hidden RENAME TO um_revocations`); err != nil {
+		t.Fatal(err)
+	}
+	rolledBack, err := db.GetGatewayAuthorization(ctx, "delist-persist-test", "gw-delist-fail")
+	if err != nil {
+		t.Fatalf("GetGatewayAuthorization(gw-delist-fail): %v", err)
+	}
+	if !rolledBack.Approved || rolledBack.RevokedAt != nil {
+		t.Fatalf("expected transactional rollback to keep gw-delist-fail approved in DB, got %+v", rolledBack)
+	}
+	ctrl.gatewayMu.RLock()
+	_, stillAllowed := ctrl.gatewayAllow["gw-delist-fail"]
+	ctrl.gatewayMu.RUnlock()
+	if !stillAllowed {
+		t.Fatalf("expected memory gatewayAllow to stay consistent with rolled-back DB")
+	}
+
+	// 3. Full DB outage during delist MUST also return an error.
+	if err := db.DB().Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := ctrl.DelistGatewayNodeByID("gw-delist-fail"); err == nil {
+		t.Fatalf("expected DelistGatewayNodeByID to return error when DB is closed, got nil")
 	}
 }

@@ -120,6 +120,11 @@ func (c *Controller) BuildDNSSnapshot(domain, group string) (*DNSSnapshotView, e
 					continue
 				}
 				name := strings.ToLower(strings.TrimSpace(client.Name))
+				if name == "" && c.um != nil {
+					if rec, ok := c.um.GetAuthedDevice(scope.runtimeGroup, client.DeviceId); ok {
+						name = strings.ToLower(strings.TrimSpace(rec.DisplayName))
+					}
+				}
 				if name == "" {
 					name = strings.ToLower(strings.TrimSpace(client.DeviceId))
 				}

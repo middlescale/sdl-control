@@ -18,12 +18,16 @@ func (c *Controller) ListDevices(userID string) []DeviceAdminView {
 		return nil
 	}
 	deviceByGroupDevice := make(map[string]DeviceAdminView, len(records))
+	hasPersistedName := make(map[string]bool, len(records))
 	for _, record := range records {
+		key := record.GroupName + "\x00" + record.DeviceID
 		name := strings.TrimSpace(record.DisplayName)
-		if name == "" {
+		if name != "" {
+			hasPersistedName[key] = true
+		} else {
 			name = record.DeviceID
 		}
-		deviceByGroupDevice[record.GroupName+"\x00"+record.DeviceID] = DeviceAdminView{
+		deviceByGroupDevice[key] = DeviceAdminView{
 			UserID:           record.UserID,
 			Group:            record.GroupName,
 			Name:             name,
@@ -50,7 +54,7 @@ func (c *Controller) ListDevices(userID string) []DeviceAdminView {
 			if client.LastJoin > updatedAt {
 				updatedAt = client.LastJoin
 			}
-			if strings.TrimSpace(client.Name) != "" {
+			if !hasPersistedName[key] && strings.TrimSpace(client.Name) != "" {
 				device.Name = client.Name
 			}
 			device.Group = authGroup

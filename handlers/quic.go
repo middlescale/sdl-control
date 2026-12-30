@@ -630,7 +630,10 @@ func serveControlSession(ctrl *control.Controller, remoteAddr net.Addr, session 
 					}
 					if changed {
 						virtualIP = ipToUint32(packet.SrcIP)
-						if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForPeerChangeInNetwork(sessionNetworkKey, virtualIP); pushErr != nil {
+						// Exit-node advertisement and preferred channel mode updates are
+						// explicit interactive runtime state changes (not in NetworkManifest);
+						// deliver PushDeviceList to currently connected peers even in OnDemand mode.
+						if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForPeerChangeInNetworkWithOptions(sessionNetworkKey, virtualIP, true); pushErr != nil {
 							log.Errorf("BuildPushDeviceListPacketsForPeerChange error: %v", pushErr)
 						} else {
 							for _, push := range pushPackets {

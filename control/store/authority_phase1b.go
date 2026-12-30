@@ -38,6 +38,14 @@ type NetworkPunchPolicy struct {
 	PunchPolicyEpoch       uint64 `json:"punch_policy_epoch"`
 }
 
+type PersistedGatewayChannel struct {
+	Kind         string `json:"kind"`
+	Addr         string `json:"addr"`
+	ServerName   string `json:"server_name,omitempty"`
+	UDPPublicKey []byte `json:"udp_public_key,omitempty"`
+	UDPKeyID     string `json:"udp_key_id,omitempty"`
+}
+
 type GatewayAuthorizationRecord struct {
 	Issuer            string
 	GatewayID         string
@@ -46,6 +54,7 @@ type GatewayAuthorizationRecord struct {
 	UDPPublicKey      []byte
 	UDPKeyID          string
 	Capabilities      []string
+	Channels          []PersistedGatewayChannel
 	AuthSeq           uint64
 	SignedGatewayAuth []byte
 	Approved          bool
@@ -207,6 +216,14 @@ func (s *Store) UpsertGatewayAuthorization(ctx context.Context, rec GatewayAutho
 	if err != nil {
 		return GatewayAuthorizationRecord{}, err
 	}
+	channelsToPersist := rec.Channels
+	if channelsToPersist == nil {
+		channelsToPersist = []PersistedGatewayChannel{}
+	}
+	channelsJSON, err := json.Marshal(channelsToPersist)
+	if err != nil {
+		return GatewayAuthorizationRecord{}, err
+	}
 	var pubKeyArg, udpPubArg, signedArg any
 	if len(rec.GatewayPubKey) == 32 {
 		pubKeyArg = rec.GatewayPubKey
@@ -219,36 +236,39 @@ func (s *Store) UpsertGatewayAuthorization(ctx context.Context, rec GatewayAutho
 	}
 	var out GatewayAuthorizationRecord
 	var capsRaw []byte
+	var channelsRaw []byte
 	var authSeqStr string
 	var revokedAt sql.NullTime
 	err = s.db.QueryRowContext(ctx, `
 		INSERT INTO um_gateway_authorizations (
 			issuer, gateway_id, endpoint, gateway_pub_key, udp_public_key, udp_key_id,
-			capabilities, auth_seq, signed_gateway_auth, approved, revoked_at, updated_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::numeric, $9, $10, $11, NOW())
+			capabilities, channels, auth_seq, signed_gateway_auth, approved, revoked_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::numeric, $10, $11, $12, NOW())
 		ON CONFLICT (issuer, gateway_id) DO UPDATE SET
 			endpoint = EXCLUDED.endpoint,
 			gateway_pub_key = COALESCE(EXCLUDED.gateway_pub_key, um_gateway_authorizations.gateway_pub_key),
 			udp_public_key = COALESCE(EXCLUDED.udp_public_key, um_gateway_authorizations.udp_public_key),
 			udp_key_id = CASE WHEN EXCLUDED.udp_key_id <> '' THEN EXCLUDED.udp_key_id ELSE um_gateway_authorizations.udp_key_id END,
 			capabilities = EXCLUDED.capabilities,
+			channels = CASE WHEN jsonb_array_length(EXCLUDED.channels) > 0 THEN EXCLUDED.channels ELSE um_gateway_authorizations.channels END,
 			auth_seq = GREATEST(um_gateway_authorizations.auth_seq, EXCLUDED.auth_seq),
 			signed_gateway_auth = COALESCE(EXCLUDED.signed_gateway_auth, um_gateway_authorizations.signed_gateway_auth),
 			approved = EXCLUDED.approved,
 			revoked_at = EXCLUDED.revoked_at,
 			updated_at = NOW()
 		RETURNING issuer, gateway_id, endpoint, gateway_pub_key, udp_public_key, udp_key_id,
-		          capabilities, auth_seq::text, signed_gateway_auth, approved, revoked_at, updated_at
+		          capabilities, channels, auth_seq::text, signed_gateway_auth, approved, revoked_at, updated_at
 	`, rec.Issuer, rec.GatewayID, rec.Endpoint, pubKeyArg, udpPubArg, rec.UDPKeyID,
-		string(capsJSON), strconv.FormatUint(rec.AuthSeq, 10), signedArg, rec.Approved, rec.RevokedAt).Scan(
+		string(capsJSON), string(channelsJSON), strconv.FormatUint(rec.AuthSeq, 10), signedArg, rec.Approved, rec.RevokedAt).Scan(
 		&out.Issuer, &out.GatewayID, &out.Endpoint, &out.GatewayPubKey, &out.UDPPublicKey, &out.UDPKeyID,
-		&capsRaw, &authSeqStr, &out.SignedGatewayAuth, &out.Approved, &revokedAt, &out.UpdatedAt,
+		&capsRaw, &channelsRaw, &authSeqStr, &out.SignedGatewayAuth, &out.Approved, &revokedAt, &out.UpdatedAt,
 	)
 	if err != nil {
 		return out, err
 	}
 	out.AuthSeq, _ = strconv.ParseUint(authSeqStr, 10, 64)
 	_ = json.Unmarshal(capsRaw, &out.Capabilities)
+	_ = json.Unmarshal(channelsRaw, &out.Channels)
 	if revokedAt.Valid {
 		t := revokedAt.Time.UTC()
 		out.RevokedAt = &t
@@ -256,25 +276,249 @@ func (s *Store) UpsertGatewayAuthorization(ctx context.Context, rec GatewayAutho
 	return out, nil
 }
 
+// UpdateGatewayAuthorizationChannels atomically backfills or updates only the
+// persisted channels column for an active, non-revoked authorization matching
+// the expected auth_seq. It never touches approved or revoked_at, preventing
+// concurrent admin delist/revocation from being overwritten.
+func (s *Store) UpdateGatewayAuthorizationChannels(
+	ctx context.Context,
+	issuer, gatewayID string,
+	authSeq uint64,
+	channels []PersistedGatewayChannel,
+) (bool, error) {
+	issuer = strings.TrimSpace(issuer)
+	gatewayID = strings.TrimSpace(gatewayID)
+	if issuer == "" || gatewayID == "" {
+		return false, errors.New("issuer and gateway_id are required")
+	}
+	if len(channels) == 0 {
+		return false, nil
+	}
+	channelsJSON, err := json.Marshal(channels)
+	if err != nil {
+		return false, err
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE um_gateway_authorizations
+		SET channels = $4::jsonb,
+		    updated_at = NOW()
+		WHERE issuer = $1
+		  AND gateway_id = $2
+		  AND auth_seq = $3::numeric
+		  AND approved = TRUE
+		  AND revoked_at IS NULL
+	`, issuer, gatewayID, strconv.FormatUint(authSeq, 10), string(channelsJSON))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// InsertGatewayAuthorizationIfAbsent creates a brand-new approved gateway
+// authorization row only if no row exists for (issuer, gateway_id). If a row
+// appeared concurrently (including a revoked row), it leaves the existing row
+// untouched and returns (false, nil).
+func (s *Store) InsertGatewayAuthorizationIfAbsent(ctx context.Context, rec GatewayAuthorizationRecord) (bool, error) {
+	if strings.TrimSpace(rec.Issuer) == "" || strings.TrimSpace(rec.GatewayID) == "" || strings.TrimSpace(rec.Endpoint) == "" {
+		return false, errors.New("issuer, gateway_id and endpoint are required")
+	}
+	if len(rec.GatewayPubKey) != 0 && len(rec.GatewayPubKey) != 32 {
+		return false, errors.New("gateway_pub_key must be 32 bytes")
+	}
+	if len(rec.UDPPublicKey) != 0 && len(rec.UDPPublicKey) != 32 {
+		return false, errors.New("udp_public_key must be 32 bytes")
+	}
+	capsJSON, err := json.Marshal(rec.Capabilities)
+	if err != nil {
+		return false, err
+	}
+	channelsToPersist := rec.Channels
+	if channelsToPersist == nil {
+		channelsToPersist = []PersistedGatewayChannel{}
+	}
+	channelsJSON, err := json.Marshal(channelsToPersist)
+	if err != nil {
+		return false, err
+	}
+	var pubKeyArg, udpPubArg, signedArg any
+	if len(rec.GatewayPubKey) == 32 {
+		pubKeyArg = rec.GatewayPubKey
+	}
+	if len(rec.UDPPublicKey) == 32 {
+		udpPubArg = rec.UDPPublicKey
+	}
+	if len(rec.SignedGatewayAuth) > 0 {
+		signedArg = rec.SignedGatewayAuth
+	}
+	res, err := s.db.ExecContext(ctx, `
+		INSERT INTO um_gateway_authorizations (
+			issuer, gateway_id, endpoint, gateway_pub_key, udp_public_key, udp_key_id,
+			capabilities, channels, auth_seq, signed_gateway_auth, approved, revoked_at, updated_at
+		) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9::numeric, $10, $11, $12, NOW())
+		ON CONFLICT (issuer, gateway_id) DO NOTHING
+	`, strings.TrimSpace(rec.Issuer), strings.TrimSpace(rec.GatewayID), strings.TrimSpace(rec.Endpoint),
+		pubKeyArg, udpPubArg, strings.TrimSpace(rec.UDPKeyID),
+		string(capsJSON), string(channelsJSON), strconv.FormatUint(rec.AuthSeq, 10), signedArg, rec.Approved, rec.RevokedAt)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// RenewGatewayAuthorization atomically advances an existing active gateway
+// authorization from expectedPrevAuthSeq to rec.AuthSeq without touching
+// approved or revoked_at. If an admin concurrently revoked/delisted the gateway
+// or another writer advanced auth_seq, it returns (false, nil).
+func (s *Store) RenewGatewayAuthorization(
+	ctx context.Context,
+	rec GatewayAuthorizationRecord,
+	expectedPrevAuthSeq uint64,
+) (bool, error) {
+	if strings.TrimSpace(rec.Issuer) == "" || strings.TrimSpace(rec.GatewayID) == "" || strings.TrimSpace(rec.Endpoint) == "" {
+		return false, errors.New("issuer, gateway_id and endpoint are required")
+	}
+	if len(rec.GatewayPubKey) != 0 && len(rec.GatewayPubKey) != 32 {
+		return false, errors.New("gateway_pub_key must be 32 bytes")
+	}
+	if len(rec.UDPPublicKey) != 0 && len(rec.UDPPublicKey) != 32 {
+		return false, errors.New("udp_public_key must be 32 bytes")
+	}
+	capsJSON, err := json.Marshal(rec.Capabilities)
+	if err != nil {
+		return false, err
+	}
+	channelsToPersist := rec.Channels
+	if channelsToPersist == nil {
+		channelsToPersist = []PersistedGatewayChannel{}
+	}
+	channelsJSON, err := json.Marshal(channelsToPersist)
+	if err != nil {
+		return false, err
+	}
+	var pubKeyArg, udpPubArg, signedArg any
+	if len(rec.GatewayPubKey) == 32 {
+		pubKeyArg = rec.GatewayPubKey
+	}
+	if len(rec.UDPPublicKey) == 32 {
+		udpPubArg = rec.UDPPublicKey
+	}
+	if len(rec.SignedGatewayAuth) > 0 {
+		signedArg = rec.SignedGatewayAuth
+	}
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE um_gateway_authorizations
+		SET endpoint = $4,
+		    gateway_pub_key = COALESCE($5, gateway_pub_key),
+		    udp_public_key = COALESCE($6, udp_public_key),
+		    udp_key_id = CASE WHEN $7 <> '' THEN $7 ELSE udp_key_id END,
+		    capabilities = $8::jsonb,
+		    channels = CASE WHEN jsonb_array_length($9::jsonb) > 0 THEN $9::jsonb ELSE channels END,
+		    auth_seq = $10::numeric,
+		    signed_gateway_auth = COALESCE($11, signed_gateway_auth),
+		    updated_at = NOW()
+		WHERE issuer = $1
+		  AND gateway_id = $2
+		  AND auth_seq = $3::numeric
+		  AND approved = TRUE
+		  AND revoked_at IS NULL
+	`, strings.TrimSpace(rec.Issuer), strings.TrimSpace(rec.GatewayID), strconv.FormatUint(expectedPrevAuthSeq, 10),
+		strings.TrimSpace(rec.Endpoint), pubKeyArg, udpPubArg, strings.TrimSpace(rec.UDPKeyID),
+		string(capsJSON), string(channelsJSON), strconv.FormatUint(rec.AuthSeq, 10), signedArg)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+// RevokeGatewayAndRecordRevocation atomically persists a revoked gateway
+// authorization tombstone (inserting one when absent so concurrent first-time
+// authorization cannot insert an approved row) and, when signFn != nil,
+// allocates and inserts the signed gateway revocation record in the same
+// database transaction. If any step fails, both writes roll back together.
+func (s *Store) RevokeGatewayAndRecordRevocation(
+	ctx context.Context,
+	issuer, gatewayID, fallbackEndpoint string,
+	revokedAt time.Time,
+	kind uint32,
+	effectiveUntil time.Time,
+	signFn func(seq uint64) ([]byte, error),
+) (*PersistedRevocationRecord, error) {
+	issuer = strings.TrimSpace(issuer)
+	gatewayID = strings.TrimSpace(gatewayID)
+	if issuer == "" || gatewayID == "" {
+		return nil, errors.New("issuer and gateway_id are required")
+	}
+	endpoint := strings.TrimSpace(fallbackEndpoint)
+	if endpoint == "" {
+		endpoint = "revoked"
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO um_gateway_authorizations (
+			issuer, gateway_id, endpoint, approved, revoked_at, updated_at
+		) VALUES ($1, $2, $3, FALSE, $4, NOW())
+		ON CONFLICT (issuer, gateway_id) DO UPDATE SET
+			approved = FALSE,
+			revoked_at = COALESCE(um_gateway_authorizations.revoked_at, EXCLUDED.revoked_at),
+			updated_at = NOW()
+	`, issuer, gatewayID, endpoint, revokedAt.UTC()); err != nil {
+		return nil, err
+	}
+	var revRec *PersistedRevocationRecord
+	if signFn != nil {
+		rec, err := insertRevocationTx(
+			ctx, tx, issuer, "",
+			kind,
+			"", nil, "", 0, gatewayID, effectiveUntil, signFn,
+		)
+		if err != nil {
+			return nil, err
+		}
+		revRec = &rec
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return revRec, nil
+}
+
 func (s *Store) GetGatewayAuthorization(ctx context.Context, issuer, gatewayID string) (GatewayAuthorizationRecord, error) {
 	var out GatewayAuthorizationRecord
 	var capsRaw []byte
+	var channelsRaw []byte
 	var authSeqStr string
 	var revokedAt sql.NullTime
 	err := s.db.QueryRowContext(ctx, `
 		SELECT issuer, gateway_id, endpoint, gateway_pub_key, udp_public_key, udp_key_id,
-		       capabilities, auth_seq::text, signed_gateway_auth, approved, revoked_at, updated_at
+		       capabilities, channels, auth_seq::text, signed_gateway_auth, approved, revoked_at, updated_at
 		FROM um_gateway_authorizations
 		WHERE issuer = $1 AND gateway_id = $2
 	`, issuer, gatewayID).Scan(
 		&out.Issuer, &out.GatewayID, &out.Endpoint, &out.GatewayPubKey, &out.UDPPublicKey, &out.UDPKeyID,
-		&capsRaw, &authSeqStr, &out.SignedGatewayAuth, &out.Approved, &revokedAt, &out.UpdatedAt,
+		&capsRaw, &channelsRaw, &authSeqStr, &out.SignedGatewayAuth, &out.Approved, &revokedAt, &out.UpdatedAt,
 	)
 	if err != nil {
 		return out, err
 	}
 	out.AuthSeq, _ = strconv.ParseUint(authSeqStr, 10, 64)
 	_ = json.Unmarshal(capsRaw, &out.Capabilities)
+	_ = json.Unmarshal(channelsRaw, &out.Channels)
 	if revokedAt.Valid {
 		t := revokedAt.Time.UTC()
 		out.RevokedAt = &t
@@ -285,7 +529,7 @@ func (s *Store) GetGatewayAuthorization(ctx context.Context, issuer, gatewayID s
 func (s *Store) ListGatewayAuthorizations(ctx context.Context, issuer string) ([]GatewayAuthorizationRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT issuer, gateway_id, endpoint, gateway_pub_key, udp_public_key, udp_key_id,
-		       capabilities, auth_seq::text, signed_gateway_auth, approved, revoked_at, updated_at
+		       capabilities, channels, auth_seq::text, signed_gateway_auth, approved, revoked_at, updated_at
 		FROM um_gateway_authorizations
 		WHERE issuer = $1
 		ORDER BY gateway_id ASC
@@ -298,16 +542,18 @@ func (s *Store) ListGatewayAuthorizations(ctx context.Context, issuer string) ([
 	for rows.Next() {
 		var rec GatewayAuthorizationRecord
 		var capsRaw []byte
+		var channelsRaw []byte
 		var authSeqStr string
 		var revokedAt sql.NullTime
 		if err := rows.Scan(
 			&rec.Issuer, &rec.GatewayID, &rec.Endpoint, &rec.GatewayPubKey, &rec.UDPPublicKey, &rec.UDPKeyID,
-			&capsRaw, &authSeqStr, &rec.SignedGatewayAuth, &rec.Approved, &revokedAt, &rec.UpdatedAt,
+			&capsRaw, &channelsRaw, &authSeqStr, &rec.SignedGatewayAuth, &rec.Approved, &revokedAt, &rec.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
 		rec.AuthSeq, _ = strconv.ParseUint(authSeqStr, 10, 64)
 		_ = json.Unmarshal(capsRaw, &rec.Capabilities)
+		_ = json.Unmarshal(channelsRaw, &rec.Channels)
 		if revokedAt.Valid {
 			t := revokedAt.Time.UTC()
 			rec.RevokedAt = &t

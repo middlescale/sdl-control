@@ -509,3 +509,115 @@ func TestEvaluateEffectiveOnDemandPreservesHydratedDormantPlaceholder(t *testing
 		t.Fatalf("expected hydrated dormant modern member to keep OnDemand effective, got effective=%v missing=%v", effective, missing)
 	}
 }
+
+func TestBuildPushDeviceListNoRecursiveRWMutexDeadlock(t *testing.T) {
+	cfg := &config.Config{
+		Gateway: net.IPv4(10, 26, 0, 1),
+		Netmask: "255.255.255.0",
+		Domain:  "ms.net",
+		Groups: map[string]config.GroupConfig{
+			"sales.ms.net": {Gateway: net.IPv4(10, 26, 0, 1), Netmask: "255.255.255.0"},
+		},
+	}
+	t.Setenv("GATEWAY_STORE_JSON_PATH", t.TempDir()+"/gateways.json")
+	ctrl, err := NewController(cfg, nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	ctx := context.Background()
+	if _, err := ctrl.SetNetworkAutonomousPunch(ctx, "sales.ms.net", true); err != nil {
+		t.Fatalf("SetNetworkAutonomousPunch: %v", err)
+	}
+	if _, err := ctrl.SetNetworkOnDemandControl(ctx, "sales.ms.net", true, 0, 0, 0); err != nil {
+		t.Fatalf("SetNetworkOnDemandControl: %v", err)
+	}
+
+	netInfo := NewNetworkInfo("sales.ms.net", net.IPv4Mask(255, 255, 255, 0), net.IPv4(10, 26, 0, 1), nil)
+	netInfo.UpsertClient(0x0a1a0002, ClientInfo{
+		DeviceId:      "dev-1",
+		NetworkKey:    "sales.ms.net",
+		AuthGroup:     "sales.ms.net",
+		VirtualIp:     0x0a1a0002,
+		Capabilities:  []string{PeerPunchCoordCapability, OnDemandControlCapability},
+		ControlOnline: true,
+	})
+	netInfo.UpsertClient(0x0a1a0003, ClientInfo{
+		DeviceId:      "dev-2",
+		NetworkKey:    "sales.ms.net",
+		AuthGroup:     "sales.ms.net",
+		VirtualIp:     0x0a1a0003,
+		Capabilities:  []string{PeerPunchCoordCapability, OnDemandControlCapability},
+		ControlOnline: true,
+	})
+	ctrl.nc.VirtualNetwork.mutex.Lock()
+	ctrl.nc.VirtualNetwork.data["sales.ms.net"] = netInfo
+	ctrl.nc.VirtualNetwork.mutex.Unlock()
+
+	done := make(chan struct{})
+	stop := make(chan struct{})
+	// Concurrent writer contending on VirtualNetwork.mutex.Lock(): any recursive
+	// RLock inside BuildPushDeviceListPackets* or HandlePullDeviceListPacketInNetwork
+	// deadlocks immediately here.
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				ctrl.nc.VirtualNetwork.mutex.Lock()
+				ctrl.nc.VirtualNetwork.mutex.Unlock()
+			}
+		}
+	}()
+
+	errCh := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		pullPkt := &protocol.Packet{
+			Ver:             protocol.V3,
+			Proto:           protocol.ProtocolService,
+			AppProto:        protocol.AppProtoPullDeviceList,
+			SrcIP:           net.IPv4(10, 26, 0, 2),
+			DstIP:           net.IPv4(0, 0, 0, 1),
+			RouteNetworkKey: "sales.ms.net",
+		}
+		for i := 0; i < 200; i++ {
+			if _, err := ctrl.BuildPushDeviceListPacketsForPeerChangeInNetwork("sales.ms.net", 0x0a1a0002); err != nil {
+				errCh <- err
+				return
+			}
+			if _, err := ctrl.BuildPushDeviceListPacketsForPeerChangeInNetworkWithOptions("sales.ms.net", 0x0a1a0002, true); err != nil {
+				errCh <- err
+				return
+			}
+			if _, err := ctrl.BuildPushDeviceListPacketsForGatewayChange(); err != nil {
+				errCh <- err
+				return
+			}
+			if _, err := ctrl.BuildPushDeviceListPacketsForNetwork("sales.ms.net"); err != nil {
+				errCh <- err
+				return
+			}
+			if _, err := ctrl.HandlePullDeviceListPacketInNetwork(pullPkt, "sales.ms.net"); err != nil {
+				errCh <- err
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		close(stop)
+		t.Fatal("deadlock detected: recursive VirtualNetwork.mutex RLock under concurrent writer contention")
+	}
+	close(stop)
+	<-done
+	select {
+	case err := <-errCh:
+		t.Fatalf("unexpected error: %v", err)
+	default:
+	}
+}

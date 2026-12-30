@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -559,12 +560,20 @@ func (c *Controller) HandleGatewayMgmtAuthPacket(
 
 	signedAuth, authSeq, err := c.ensureSignedGatewayAuthorization(ctx, issuer, pending.gatewayID, endpoint, pending.gatewayPubKey, pending.channel, pending.capabilities, now)
 	if err != nil {
+		if errors.Is(err, errGatewayAuthorizationStateChanged) {
+			return c.buildGatewayMgmtWelcomePacket(pkt, &pb.GatewayMgmtWelcome{
+				Ok:        false,
+				Reason:    "gateway_revoked",
+				GatewayId: pending.gatewayID,
+			}), nil, nil
+		}
 		log.Warnf("gateway mgmt auth signing failed gateway=%s err=%v", pending.gatewayID, err)
 	}
 
 	c.clearLegacyRejectionLimit(LegacyMetricCapabilityRejected, nil, pending.gatewayID)
-	// Register gateway node alive with its verified long-term pubkey and auth_seq.
-	c.RegisterGatewayNodeWithIdentity(
+	// Register gateway node alive with its verified long-term pubkey and auth_seq,
+	// without resurrecting a gateway that was concurrently delisted.
+	if !c.registerApprovedGatewayNodeWithIdentity(
 		pending.gatewayID,
 		endpoint,
 		pending.version,
@@ -572,7 +581,13 @@ func (c *Controller) HandleGatewayMgmtAuthPacket(
 		[]*pb.GatewayChannel{cloneGatewayChannel(pending.channel)},
 		pending.gatewayPubKey,
 		authSeq,
-	)
+	) {
+		return c.buildGatewayMgmtWelcomePacket(pkt, &pb.GatewayMgmtWelcome{
+			Ok:        false,
+			Reason:    "gateway_revoked",
+			GatewayId: pending.gatewayID,
+		}), nil, nil
+	}
 
 	var minRetained, latestSeq uint64
 	if c.pgStore != nil && issuer != "" {
@@ -661,11 +676,13 @@ func (c *Controller) HandleGatewayMgmtHeartbeatPacket(
 	if !hasGatewayChannelKind(channels, pb.GatewayChannelKind_GATEWAY_CHANNEL_UDP) {
 		caps = removeCapability(caps, capabilityGatewayUDPV2)
 	}
-	approved, reason := c.checkGatewayIdentityApproval(state.GatewayID, endpoint, state.Session.gatewayPubKey)
-	if !approved {
+	rejectHeartbeat := func(rejectReason string) (*protocol.Packet, []*protocol.Packet, error) {
+		if rejectReason == "gateway_revoked" {
+			c.gatewayMgmt.unregisterSession(state.GatewayID, state.Session)
+		}
 		ackPayload, _ := proto.Marshal(&pb.GatewayMgmtHeartbeatAck{
 			Ok:               false,
-			Reason:           reason,
+			Reason:           rejectReason,
 			ServerTimeUnixMs: now.UnixMilli(),
 		})
 		return &protocol.Packet{
@@ -679,6 +696,10 @@ func (c *Controller) HandleGatewayMgmtHeartbeatPacket(
 			Payload:   ackPayload,
 		}, nil, nil
 	}
+	approved, reason := c.checkGatewayIdentityApproval(state.GatewayID, endpoint, state.Session.gatewayPubKey)
+	if !approved {
+		return rejectHeartbeat(reason)
+	}
 
 	issuer := c.effectiveAuthorityIssuer()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -688,11 +709,20 @@ func (c *Controller) HandleGatewayMgmtHeartbeatPacket(
 	var renewedAuth []byte
 	if c.pgStore != nil && issuer != "" {
 		if rec, err := c.pgStore.GetGatewayAuthorization(ctx, issuer, state.GatewayID); err == nil {
+			if !rec.Approved || rec.RevokedAt != nil {
+				return rejectHeartbeat("gateway_revoked")
+			}
 			authSeq = rec.AuthSeq
 			if len(rec.SignedGatewayAuth) > 0 {
 				if payload, vErr := VerifyGatewayAuthorization(rec.SignedGatewayAuth, c.authorityKeys.gwAuth.trustedKeys, issuer, state.GatewayID, state.Session.gatewayPubKey, now.UnixMilli()); vErr != nil ||
 					payload.ExpiresAtUnixMs-now.UnixMilli() < int64(c.gatewayMgmt.authTTL/2/time.Millisecond) {
-					if sa, seq, sErr := c.ensureSignedGatewayAuthorization(ctx, issuer, state.GatewayID, endpoint, state.Session.gatewayPubKey, channels[0], caps, now); sErr == nil {
+					sa, seq, sErr := c.ensureSignedGatewayAuthorization(ctx, issuer, state.GatewayID, endpoint, state.Session.gatewayPubKey, channels[0], caps, now)
+					if sErr != nil {
+						if errors.Is(sErr, errGatewayAuthorizationStateChanged) {
+							return rejectHeartbeat("gateway_revoked")
+						}
+						log.Warnf("gateway mgmt heartbeat renewal failed gateway=%s err=%v", state.GatewayID, sErr)
+					} else {
 						renewedAuth = sa
 						authSeq = seq
 					}
@@ -701,7 +731,9 @@ func (c *Controller) HandleGatewayMgmtHeartbeatPacket(
 		}
 	}
 
-	c.RegisterGatewayNodeWithIdentity(state.GatewayID, endpoint, strings.TrimSpace(req.GetGatewayVersion()), caps, channels, state.Session.gatewayPubKey, authSeq)
+	if !c.registerApprovedGatewayNodeWithIdentity(state.GatewayID, endpoint, strings.TrimSpace(req.GetGatewayVersion()), caps, channels, state.Session.gatewayPubKey, authSeq) {
+		return rejectHeartbeat("gateway_revoked")
+	}
 
 	var latestSeq uint64
 	var followups []*protocol.Packet
@@ -1038,6 +1070,8 @@ func (c *Controller) checkGatewayIdentityApproval(gatewayID, endpoint string, pu
 	return true, "ok"
 }
 
+var errGatewayAuthorizationStateChanged = errors.New("gateway authorization revoked or changed concurrently")
+
 func (c *Controller) ensureSignedGatewayAuthorization(
 	ctx context.Context,
 	issuer, gatewayID, endpoint string,
@@ -1049,11 +1083,16 @@ func (c *Controller) ensureSignedGatewayAuthorization(
 	if c.authorityKeys == nil || !c.authorityKeys.gwAuth.ready() || issuer == "" {
 		return nil, 0, errors.New("gateway_auth signing key not configured")
 	}
+	desiredChannels := persistedChannelsFromProto([]*pb.GatewayChannel{ch})
 	var authSeq uint64 = 1
 	var existing *store.GatewayAuthorizationRecord
 	if c.pgStore != nil {
-		if rec, err := c.pgStore.GetGatewayAuthorization(ctx, issuer, gatewayID); err == nil {
+		rec, err := c.pgStore.GetGatewayAuthorization(ctx, issuer, gatewayID)
+		if err == nil {
 			existing = &rec
+			if !rec.Approved || rec.RevokedAt != nil {
+				return nil, 0, errGatewayAuthorizationStateChanged
+			}
 			if rec.AuthSeq > 0 {
 				authSeq = rec.AuthSeq
 			}
@@ -1062,13 +1101,23 @@ func (c *Controller) ensureSignedGatewayAuthorization(
 				rec.UDPKeyID == ch.GetUdpKeyId() && stringSlicesEqual(rec.Capabilities, caps) {
 				if payload, err := VerifyGatewayAuthorization(rec.SignedGatewayAuth, c.authorityKeys.gwAuth.trustedKeys, issuer, gatewayID, gatewayPubKey, now.UnixMilli()); err == nil &&
 					payload.ExpiresAtUnixMs-now.UnixMilli() > int64(c.gatewayMgmt.authTTL/2/time.Millisecond) {
+					if len(desiredChannels) > 0 && !persistedChannelsEqual(rec.Channels, desiredChannels) {
+						updated, err := c.pgStore.UpdateGatewayAuthorizationChannels(ctx, issuer, gatewayID, rec.AuthSeq, desiredChannels)
+						if err != nil {
+							return nil, 0, err
+						}
+						if !updated {
+							return nil, 0, errGatewayAuthorizationStateChanged
+						}
+					}
 					return rec.SignedGatewayAuth, rec.AuthSeq, nil
 				}
 			}
 			authSeq = rec.AuthSeq + 1
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return nil, 0, err
 		}
 	}
-	_ = existing
 	nowUTC := now.UTC().Truncate(time.Millisecond)
 	payload := &pb.GatewayAuthorizationPayload{
 		SchemaVersion:   1,
@@ -1088,7 +1137,7 @@ func (c *Controller) ensureSignedGatewayAuthorization(
 		return nil, 0, err
 	}
 	if c.pgStore != nil {
-		_, err = c.pgStore.UpsertGatewayAuthorization(ctx, store.GatewayAuthorizationRecord{
+		rec := store.GatewayAuthorizationRecord{
 			Issuer:            issuer,
 			GatewayID:         gatewayID,
 			Endpoint:          endpoint,
@@ -1096,12 +1145,22 @@ func (c *Controller) ensureSignedGatewayAuthorization(
 			UDPPublicKey:      ch.GetUdpPublicKey(),
 			UDPKeyID:          ch.GetUdpKeyId(),
 			Capabilities:      caps,
+			Channels:          desiredChannels,
 			AuthSeq:           authSeq,
 			SignedGatewayAuth: signed,
 			Approved:          true,
-		})
+		}
+		var updated bool
+		if existing != nil {
+			updated, err = c.pgStore.RenewGatewayAuthorization(ctx, rec, existing.AuthSeq)
+		} else {
+			updated, err = c.pgStore.InsertGatewayAuthorizationIfAbsent(ctx, rec)
+		}
 		if err != nil {
 			return nil, 0, err
+		}
+		if !updated {
+			return nil, 0, errGatewayAuthorizationStateChanged
 		}
 	}
 	return signed, authSeq, nil
