@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -1101,5 +1102,50 @@ func TestP502UnauthenticatedGatewayReportUsesFixedUnknownAuditKey(t *testing.T) 
 	}
 	if foundTotal != totalSpoofed {
 		t.Fatalf("expected total rejected count %d, got %d", totalSpoofed, foundTotal)
+	}
+}
+
+func TestResolveNetworkRetirementModeWithoutAuthorityIssuer(t *testing.T) {
+	t.Setenv("SDL_MANIFEST_SHADOW_ENABLED", "0")
+	t.Setenv("SDL_MANIFEST_SHADOW_ISSUER", "")
+	t.Setenv("SDL_REQUIRE_ALL_NETWORKS_AUTHORITY", "false")
+	t.Setenv("SDL_NEW_NETWORKS_MODERN_ONLY", "false")
+	t.Setenv("GATEWAY_STORE_JSON_PATH", filepath.Join(t.TempDir(), "gateways.json"))
+
+	ctrl, err := NewController(&config.Config{
+		Gateway:             net.IPv4(10, 26, 0, 1),
+		Netmask:             "255.255.255.0",
+		DefaultDomain:       "ms.net",
+		GatewayTicketSecret: "test-secret",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.IPv4(10, 26, 0, 1), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.Stop()
+	// Simulate Postgres-backed controller before manifest authority/issuer is enabled.
+	ctrl.pgStore = &store.Store{}
+
+	mode, err := ctrl.ResolveNetworkRetirementMode(context.Background(), "sales.ms.net")
+	if err != nil || mode != store.RetirementModeCompatible {
+		t.Fatalf("expected compatible when authority & strict gates are disabled without issuer, got mode=%q err=%v", mode, err)
+	}
+	if got := ctrl.GetNetworkRetirementMode("sales.ms.net"); got != store.RetirementModeCompatible {
+		t.Fatalf("expected GetNetworkRetirementMode=compatible without issuer/gates, got %q", got)
+	}
+
+	// Enabling a strict retirement gate without an issuer MUST still fail closed.
+	t.Setenv("SDL_REQUIRE_ALL_NETWORKS_AUTHORITY", "true")
+	if mode, err := ctrl.ResolveNetworkRetirementMode(context.Background(), "sales.ms.net"); err == nil {
+		t.Fatalf("expected strict gate without issuer to fail closed, got mode=%q", mode)
+	}
+	if got := ctrl.GetNetworkRetirementMode("sales.ms.net"); got != store.RetirementModeModernOnly {
+		t.Fatalf("expected GetNetworkRetirementMode=modern_only under strict gate without issuer, got %q", got)
 	}
 }

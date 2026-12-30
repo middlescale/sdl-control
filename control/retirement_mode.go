@@ -260,7 +260,12 @@ func (c *Controller) ResolveNetworkRetirementMode(ctx context.Context, networkKe
 	}
 	issuer := c.effectiveAuthorityIssuer()
 	if issuer == "" {
-		return "", errors.New("manifest issuer is not configured")
+		if (c.manifestShadow != nil && c.manifestShadow.IsEnabled()) ||
+			c.RequireAllNetworksAuthorityEnabled() ||
+			c.NewNetworksModernOnlyEnabled() {
+			return "", errors.New("manifest issuer is not configured")
+		}
+		return store.RetirementModeCompatible, nil
 	}
 	st, err := c.pgStore.GetNetworkRetirementState(ctx, issuer, networkKey)
 	if err != nil {
@@ -299,7 +304,12 @@ func (c *Controller) GetNetworkRetirementMode(networkKey string) string {
 	if c.pgStore != nil {
 		issuer := c.effectiveAuthorityIssuer()
 		if issuer == "" {
-			return store.RetirementModeModernOnly
+			if (c.manifestShadow != nil && c.manifestShadow.IsEnabled()) ||
+				c.RequireAllNetworksAuthorityEnabled() ||
+				c.NewNetworksModernOnlyEnabled() {
+				return store.RetirementModeModernOnly
+			}
+			return store.RetirementModeCompatible
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		st, err := c.pgStore.GetNetworkRetirementState(ctx, issuer, networkKey)
