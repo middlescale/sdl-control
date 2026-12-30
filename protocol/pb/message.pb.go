@@ -791,23 +791,80 @@ func (x *HandshakeRequest) GetCapabilities() []string {
 	return nil
 }
 
+type ManifestTrustKey struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	KeyId     string `protobuf:"bytes,1,opt,name=key_id,json=keyId,proto3" json:"key_id,omitempty"`
+	PublicKey []byte `protobuf:"bytes,2,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
+}
+
+func (x *ManifestTrustKey) Reset() {
+	*x = ManifestTrustKey{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_message_proto_msgTypes[1]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *ManifestTrustKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ManifestTrustKey) ProtoMessage() {}
+
+func (x *ManifestTrustKey) ProtoReflect() protoreflect.Message {
+	mi := &file_message_proto_msgTypes[1]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ManifestTrustKey.ProtoReflect.Descriptor instead.
+func (*ManifestTrustKey) Descriptor() ([]byte, []int) {
+	return file_message_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ManifestTrustKey) GetKeyId() string {
+	if x != nil {
+		return x.KeyId
+	}
+	return ""
+}
+
+func (x *ManifestTrustKey) GetPublicKey() []byte {
+	if x != nil {
+		return x.PublicKey
+	}
+	return nil
+}
+
 type HandshakeResponse struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	Version           string   `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
-	PublicKey         []byte   `protobuf:"bytes,3,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
-	KeyFinger         string   `protobuf:"bytes,4,opt,name=key_finger,json=keyFinger,proto3" json:"key_finger,omitempty"`
-	Capabilities      []string `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
-	RegistrationNonce []byte   `protobuf:"bytes,6,opt,name=registration_nonce,json=registrationNonce,proto3" json:"registration_nonce,omitempty"`
-	ServerTimeUnixMs  int64    `protobuf:"varint,7,opt,name=server_time_unix_ms,json=serverTimeUnixMs,proto3" json:"server_time_unix_ms,omitempty"`
+	Version            string              `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"`
+	PublicKey          []byte              `protobuf:"bytes,3,opt,name=public_key,json=publicKey,proto3" json:"public_key,omitempty"`
+	KeyFinger          string              `protobuf:"bytes,4,opt,name=key_finger,json=keyFinger,proto3" json:"key_finger,omitempty"`
+	Capabilities       []string            `protobuf:"bytes,5,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
+	RegistrationNonce  []byte              `protobuf:"bytes,6,opt,name=registration_nonce,json=registrationNonce,proto3" json:"registration_nonce,omitempty"`
+	ServerTimeUnixMs   int64               `protobuf:"varint,7,opt,name=server_time_unix_ms,json=serverTimeUnixMs,proto3" json:"server_time_unix_ms,omitempty"`
+	ManifestIssuer     string              `protobuf:"bytes,8,opt,name=manifest_issuer,json=manifestIssuer,proto3" json:"manifest_issuer,omitempty"`
+	ManifestPublicKeys []*ManifestTrustKey `protobuf:"bytes,9,rep,name=manifest_public_keys,json=manifestPublicKeys,proto3" json:"manifest_public_keys,omitempty"`
 }
 
 func (x *HandshakeResponse) Reset() {
 	*x = HandshakeResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[1]
+		mi := &file_message_proto_msgTypes[2]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -820,7 +877,7 @@ func (x *HandshakeResponse) String() string {
 func (*HandshakeResponse) ProtoMessage() {}
 
 func (x *HandshakeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[1]
+	mi := &file_message_proto_msgTypes[2]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -833,7 +890,7 @@ func (x *HandshakeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandshakeResponse.ProtoReflect.Descriptor instead.
 func (*HandshakeResponse) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{1}
+	return file_message_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *HandshakeResponse) GetVersion() string {
@@ -878,6 +935,20 @@ func (x *HandshakeResponse) GetServerTimeUnixMs() int64 {
 	return 0
 }
 
+func (x *HandshakeResponse) GetManifestIssuer() string {
+	if x != nil {
+		return x.ManifestIssuer
+	}
+	return ""
+}
+
+func (x *HandshakeResponse) GetManifestPublicKeys() []*ManifestTrustKey {
+	if x != nil {
+		return x.ManifestPublicKeys
+	}
+	return nil
+}
+
 type RegistrationRequest struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
@@ -898,7 +969,7 @@ type RegistrationRequest struct {
 func (x *RegistrationRequest) Reset() {
 	*x = RegistrationRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[2]
+		mi := &file_message_proto_msgTypes[3]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -911,7 +982,7 @@ func (x *RegistrationRequest) String() string {
 func (*RegistrationRequest) ProtoMessage() {}
 
 func (x *RegistrationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[2]
+	mi := &file_message_proto_msgTypes[3]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -924,7 +995,7 @@ func (x *RegistrationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegistrationRequest.ProtoReflect.Descriptor instead.
 func (*RegistrationRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{2}
+	return file_message_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *RegistrationRequest) GetToken() string {
@@ -1014,7 +1085,7 @@ type DnsProfile struct {
 func (x *DnsProfile) Reset() {
 	*x = DnsProfile{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[3]
+		mi := &file_message_proto_msgTypes[4]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1027,7 +1098,7 @@ func (x *DnsProfile) String() string {
 func (*DnsProfile) ProtoMessage() {}
 
 func (x *DnsProfile) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[3]
+	mi := &file_message_proto_msgTypes[4]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1040,7 +1111,7 @@ func (x *DnsProfile) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DnsProfile.ProtoReflect.Descriptor instead.
 func (*DnsProfile) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{3}
+	return file_message_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *DnsProfile) GetServers() []string {
@@ -1076,7 +1147,7 @@ type DnsQueryRequest struct {
 func (x *DnsQueryRequest) Reset() {
 	*x = DnsQueryRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[4]
+		mi := &file_message_proto_msgTypes[5]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1089,7 +1160,7 @@ func (x *DnsQueryRequest) String() string {
 func (*DnsQueryRequest) ProtoMessage() {}
 
 func (x *DnsQueryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[4]
+	mi := &file_message_proto_msgTypes[5]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1102,7 +1173,7 @@ func (x *DnsQueryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DnsQueryRequest.ProtoReflect.Descriptor instead.
 func (*DnsQueryRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{4}
+	return file_message_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *DnsQueryRequest) GetRequestId() uint64 {
@@ -1132,7 +1203,7 @@ type DnsQueryResponse struct {
 func (x *DnsQueryResponse) Reset() {
 	*x = DnsQueryResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[5]
+		mi := &file_message_proto_msgTypes[6]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1145,7 +1216,7 @@ func (x *DnsQueryResponse) String() string {
 func (*DnsQueryResponse) ProtoMessage() {}
 
 func (x *DnsQueryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[5]
+	mi := &file_message_proto_msgTypes[6]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1158,7 +1229,7 @@ func (x *DnsQueryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DnsQueryResponse.ProtoReflect.Descriptor instead.
 func (*DnsQueryResponse) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{5}
+	return file_message_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *DnsQueryResponse) GetRequestId() uint64 {
@@ -1220,7 +1291,7 @@ type RegistrationResponse struct {
 func (x *RegistrationResponse) Reset() {
 	*x = RegistrationResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[6]
+		mi := &file_message_proto_msgTypes[7]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1233,7 +1304,7 @@ func (x *RegistrationResponse) String() string {
 func (*RegistrationResponse) ProtoMessage() {}
 
 func (x *RegistrationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[6]
+	mi := &file_message_proto_msgTypes[7]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1246,7 +1317,7 @@ func (x *RegistrationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegistrationResponse.ProtoReflect.Descriptor instead.
 func (*RegistrationResponse) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{6}
+	return file_message_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *RegistrationResponse) GetVirtualIp() uint32 {
@@ -1460,7 +1531,7 @@ type GatewayChannel struct {
 func (x *GatewayChannel) Reset() {
 	*x = GatewayChannel{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[7]
+		mi := &file_message_proto_msgTypes[8]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1473,7 +1544,7 @@ func (x *GatewayChannel) String() string {
 func (*GatewayChannel) ProtoMessage() {}
 
 func (x *GatewayChannel) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[7]
+	mi := &file_message_proto_msgTypes[8]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1486,7 +1557,7 @@ func (x *GatewayChannel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayChannel.ProtoReflect.Descriptor instead.
 func (*GatewayChannel) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{7}
+	return file_message_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GatewayChannel) GetKind() GatewayChannelKind {
@@ -1546,7 +1617,7 @@ type GatewayAccessGrant struct {
 func (x *GatewayAccessGrant) Reset() {
 	*x = GatewayAccessGrant{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[8]
+		mi := &file_message_proto_msgTypes[9]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1559,7 +1630,7 @@ func (x *GatewayAccessGrant) String() string {
 func (*GatewayAccessGrant) ProtoMessage() {}
 
 func (x *GatewayAccessGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[8]
+	mi := &file_message_proto_msgTypes[9]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1572,7 +1643,7 @@ func (x *GatewayAccessGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayAccessGrant.ProtoReflect.Descriptor instead.
 func (*GatewayAccessGrant) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{8}
+	return file_message_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GatewayAccessGrant) GetTicket() []byte {
@@ -1674,7 +1745,7 @@ type RefreshGatewayGrantRequest struct {
 func (x *RefreshGatewayGrantRequest) Reset() {
 	*x = RefreshGatewayGrantRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[9]
+		mi := &file_message_proto_msgTypes[10]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1687,7 +1758,7 @@ func (x *RefreshGatewayGrantRequest) String() string {
 func (*RefreshGatewayGrantRequest) ProtoMessage() {}
 
 func (x *RefreshGatewayGrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[9]
+	mi := &file_message_proto_msgTypes[10]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1700,7 +1771,7 @@ func (x *RefreshGatewayGrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshGatewayGrantRequest.ProtoReflect.Descriptor instead.
 func (*RefreshGatewayGrantRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{9}
+	return file_message_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RefreshGatewayGrantRequest) GetVirtualIp() uint32 {
@@ -1755,7 +1826,7 @@ type RefreshGatewayGrantResponse struct {
 func (x *RefreshGatewayGrantResponse) Reset() {
 	*x = RefreshGatewayGrantResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[10]
+		mi := &file_message_proto_msgTypes[11]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1768,7 +1839,7 @@ func (x *RefreshGatewayGrantResponse) String() string {
 func (*RefreshGatewayGrantResponse) ProtoMessage() {}
 
 func (x *RefreshGatewayGrantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[10]
+	mi := &file_message_proto_msgTypes[11]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1781,7 +1852,7 @@ func (x *RefreshGatewayGrantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RefreshGatewayGrantResponse.ProtoReflect.Descriptor instead.
 func (*RefreshGatewayGrantResponse) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{10}
+	return file_message_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RefreshGatewayGrantResponse) GetHasUpdate() bool {
@@ -1862,7 +1933,7 @@ type GatewayTicketClaims struct {
 func (x *GatewayTicketClaims) Reset() {
 	*x = GatewayTicketClaims{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[11]
+		mi := &file_message_proto_msgTypes[12]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -1875,7 +1946,7 @@ func (x *GatewayTicketClaims) String() string {
 func (*GatewayTicketClaims) ProtoMessage() {}
 
 func (x *GatewayTicketClaims) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[11]
+	mi := &file_message_proto_msgTypes[12]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1888,7 +1959,7 @@ func (x *GatewayTicketClaims) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayTicketClaims.ProtoReflect.Descriptor instead.
 func (*GatewayTicketClaims) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{11}
+	return file_message_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *GatewayTicketClaims) GetTicketId() string {
@@ -2038,7 +2109,7 @@ type SignedGatewayTicket struct {
 func (x *SignedGatewayTicket) Reset() {
 	*x = SignedGatewayTicket{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[12]
+		mi := &file_message_proto_msgTypes[13]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2051,7 +2122,7 @@ func (x *SignedGatewayTicket) String() string {
 func (*SignedGatewayTicket) ProtoMessage() {}
 
 func (x *SignedGatewayTicket) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[12]
+	mi := &file_message_proto_msgTypes[13]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2064,7 +2135,7 @@ func (x *SignedGatewayTicket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedGatewayTicket.ProtoReflect.Descriptor instead.
 func (*SignedGatewayTicket) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{12}
+	return file_message_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SignedGatewayTicket) GetAlg() string {
@@ -2114,7 +2185,7 @@ type GatewayReportRequest struct {
 func (x *GatewayReportRequest) Reset() {
 	*x = GatewayReportRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[13]
+		mi := &file_message_proto_msgTypes[14]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2127,7 +2198,7 @@ func (x *GatewayReportRequest) String() string {
 func (*GatewayReportRequest) ProtoMessage() {}
 
 func (x *GatewayReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[13]
+	mi := &file_message_proto_msgTypes[14]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2140,7 +2211,7 @@ func (x *GatewayReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayReportRequest.ProtoReflect.Descriptor instead.
 func (*GatewayReportRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{13}
+	return file_message_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GatewayReportRequest) GetGatewayId() string {
@@ -2208,7 +2279,7 @@ type GatewayReportProof struct {
 func (x *GatewayReportProof) Reset() {
 	*x = GatewayReportProof{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[14]
+		mi := &file_message_proto_msgTypes[15]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2221,7 +2292,7 @@ func (x *GatewayReportProof) String() string {
 func (*GatewayReportProof) ProtoMessage() {}
 
 func (x *GatewayReportProof) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[14]
+	mi := &file_message_proto_msgTypes[15]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2234,7 +2305,7 @@ func (x *GatewayReportProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayReportProof.ProtoReflect.Descriptor instead.
 func (*GatewayReportProof) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{14}
+	return file_message_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GatewayReportProof) GetGatewayId() string {
@@ -2293,7 +2364,7 @@ type GatewayReportAck struct {
 func (x *GatewayReportAck) Reset() {
 	*x = GatewayReportAck{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[15]
+		mi := &file_message_proto_msgTypes[16]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2306,7 +2377,7 @@ func (x *GatewayReportAck) String() string {
 func (*GatewayReportAck) ProtoMessage() {}
 
 func (x *GatewayReportAck) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[15]
+	mi := &file_message_proto_msgTypes[16]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2319,7 +2390,7 @@ func (x *GatewayReportAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayReportAck.ProtoReflect.Descriptor instead.
 func (*GatewayReportAck) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{15}
+	return file_message_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GatewayReportAck) GetOk() bool {
@@ -2370,7 +2441,7 @@ type GatewayConnectHello struct {
 func (x *GatewayConnectHello) Reset() {
 	*x = GatewayConnectHello{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[16]
+		mi := &file_message_proto_msgTypes[17]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2383,7 +2454,7 @@ func (x *GatewayConnectHello) String() string {
 func (*GatewayConnectHello) ProtoMessage() {}
 
 func (x *GatewayConnectHello) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[16]
+	mi := &file_message_proto_msgTypes[17]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2396,7 +2467,7 @@ func (x *GatewayConnectHello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayConnectHello.ProtoReflect.Descriptor instead.
 func (*GatewayConnectHello) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{16}
+	return file_message_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GatewayConnectHello) GetDeviceId() string {
@@ -2490,7 +2561,7 @@ type GatewayConnectPopProof struct {
 func (x *GatewayConnectPopProof) Reset() {
 	*x = GatewayConnectPopProof{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[17]
+		mi := &file_message_proto_msgTypes[18]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2503,7 +2574,7 @@ func (x *GatewayConnectPopProof) String() string {
 func (*GatewayConnectPopProof) ProtoMessage() {}
 
 func (x *GatewayConnectPopProof) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[17]
+	mi := &file_message_proto_msgTypes[18]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2516,7 +2587,7 @@ func (x *GatewayConnectPopProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayConnectPopProof.ProtoReflect.Descriptor instead.
 func (*GatewayConnectPopProof) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{17}
+	return file_message_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *GatewayConnectPopProof) GetIssuer() string {
@@ -2610,7 +2681,7 @@ type SignedGatewayAuthorization struct {
 func (x *SignedGatewayAuthorization) Reset() {
 	*x = SignedGatewayAuthorization{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[18]
+		mi := &file_message_proto_msgTypes[19]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2623,7 +2694,7 @@ func (x *SignedGatewayAuthorization) String() string {
 func (*SignedGatewayAuthorization) ProtoMessage() {}
 
 func (x *SignedGatewayAuthorization) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[18]
+	mi := &file_message_proto_msgTypes[19]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2636,7 +2707,7 @@ func (x *SignedGatewayAuthorization) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedGatewayAuthorization.ProtoReflect.Descriptor instead.
 func (*SignedGatewayAuthorization) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{18}
+	return file_message_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SignedGatewayAuthorization) GetAlg() string {
@@ -2688,7 +2759,7 @@ type GatewayAuthorizationPayload struct {
 func (x *GatewayAuthorizationPayload) Reset() {
 	*x = GatewayAuthorizationPayload{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[19]
+		mi := &file_message_proto_msgTypes[20]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2701,7 +2772,7 @@ func (x *GatewayAuthorizationPayload) String() string {
 func (*GatewayAuthorizationPayload) ProtoMessage() {}
 
 func (x *GatewayAuthorizationPayload) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[19]
+	mi := &file_message_proto_msgTypes[20]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2714,7 +2785,7 @@ func (x *GatewayAuthorizationPayload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayAuthorizationPayload.ProtoReflect.Descriptor instead.
 func (*GatewayAuthorizationPayload) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{19}
+	return file_message_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GatewayAuthorizationPayload) GetSchemaVersion() uint32 {
@@ -2808,7 +2879,7 @@ type SignedGatewayRevocation struct {
 func (x *SignedGatewayRevocation) Reset() {
 	*x = SignedGatewayRevocation{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[20]
+		mi := &file_message_proto_msgTypes[21]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2821,7 +2892,7 @@ func (x *SignedGatewayRevocation) String() string {
 func (*SignedGatewayRevocation) ProtoMessage() {}
 
 func (x *SignedGatewayRevocation) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[20]
+	mi := &file_message_proto_msgTypes[21]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2834,7 +2905,7 @@ func (x *SignedGatewayRevocation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedGatewayRevocation.ProtoReflect.Descriptor instead.
 func (*SignedGatewayRevocation) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{20}
+	return file_message_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *SignedGatewayRevocation) GetAlg() string {
@@ -2887,7 +2958,7 @@ type GatewayRevocationRecord struct {
 func (x *GatewayRevocationRecord) Reset() {
 	*x = GatewayRevocationRecord{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[21]
+		mi := &file_message_proto_msgTypes[22]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -2900,7 +2971,7 @@ func (x *GatewayRevocationRecord) String() string {
 func (*GatewayRevocationRecord) ProtoMessage() {}
 
 func (x *GatewayRevocationRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[21]
+	mi := &file_message_proto_msgTypes[22]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2913,7 +2984,7 @@ func (x *GatewayRevocationRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayRevocationRecord.ProtoReflect.Descriptor instead.
 func (*GatewayRevocationRecord) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{21}
+	return file_message_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *GatewayRevocationRecord) GetSchemaVersion() uint32 {
@@ -3013,7 +3084,7 @@ type GatewayRevocationCursor struct {
 func (x *GatewayRevocationCursor) Reset() {
 	*x = GatewayRevocationCursor{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[22]
+		mi := &file_message_proto_msgTypes[23]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3026,7 +3097,7 @@ func (x *GatewayRevocationCursor) String() string {
 func (*GatewayRevocationCursor) ProtoMessage() {}
 
 func (x *GatewayRevocationCursor) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[22]
+	mi := &file_message_proto_msgTypes[23]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3039,7 +3110,7 @@ func (x *GatewayRevocationCursor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayRevocationCursor.ProtoReflect.Descriptor instead.
 func (*GatewayRevocationCursor) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{22}
+	return file_message_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *GatewayRevocationCursor) GetIssuer() string {
@@ -3081,7 +3152,7 @@ type GatewayMgmtAuthProof struct {
 func (x *GatewayMgmtAuthProof) Reset() {
 	*x = GatewayMgmtAuthProof{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[23]
+		mi := &file_message_proto_msgTypes[24]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3094,7 +3165,7 @@ func (x *GatewayMgmtAuthProof) String() string {
 func (*GatewayMgmtAuthProof) ProtoMessage() {}
 
 func (x *GatewayMgmtAuthProof) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[23]
+	mi := &file_message_proto_msgTypes[24]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3107,7 +3178,7 @@ func (x *GatewayMgmtAuthProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtAuthProof.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtAuthProof) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{23}
+	return file_message_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *GatewayMgmtAuthProof) GetGatewayId() string {
@@ -3186,7 +3257,7 @@ type GatewayMgmtHello struct {
 func (x *GatewayMgmtHello) Reset() {
 	*x = GatewayMgmtHello{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[24]
+		mi := &file_message_proto_msgTypes[25]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3199,7 +3270,7 @@ func (x *GatewayMgmtHello) String() string {
 func (*GatewayMgmtHello) ProtoMessage() {}
 
 func (x *GatewayMgmtHello) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[24]
+	mi := &file_message_proto_msgTypes[25]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3212,7 +3283,7 @@ func (x *GatewayMgmtHello) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtHello.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtHello) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{24}
+	return file_message_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *GatewayMgmtHello) GetGatewayId() string {
@@ -3300,7 +3371,7 @@ type GatewayMgmtChallenge struct {
 func (x *GatewayMgmtChallenge) Reset() {
 	*x = GatewayMgmtChallenge{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[25]
+		mi := &file_message_proto_msgTypes[26]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3313,7 +3384,7 @@ func (x *GatewayMgmtChallenge) String() string {
 func (*GatewayMgmtChallenge) ProtoMessage() {}
 
 func (x *GatewayMgmtChallenge) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[25]
+	mi := &file_message_proto_msgTypes[26]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3326,7 +3397,7 @@ func (x *GatewayMgmtChallenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtChallenge.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtChallenge) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{25}
+	return file_message_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *GatewayMgmtChallenge) GetServerNonce() []byte {
@@ -3376,7 +3447,7 @@ type GatewayMgmtAuth struct {
 func (x *GatewayMgmtAuth) Reset() {
 	*x = GatewayMgmtAuth{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[26]
+		mi := &file_message_proto_msgTypes[27]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3389,7 +3460,7 @@ func (x *GatewayMgmtAuth) String() string {
 func (*GatewayMgmtAuth) ProtoMessage() {}
 
 func (x *GatewayMgmtAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[26]
+	mi := &file_message_proto_msgTypes[27]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3402,7 +3473,7 @@ func (x *GatewayMgmtAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtAuth.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtAuth) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{26}
+	return file_message_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *GatewayMgmtAuth) GetSignature() []byte {
@@ -3438,7 +3509,7 @@ type GatewayMgmtWelcome struct {
 func (x *GatewayMgmtWelcome) Reset() {
 	*x = GatewayMgmtWelcome{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[27]
+		mi := &file_message_proto_msgTypes[28]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3451,7 +3522,7 @@ func (x *GatewayMgmtWelcome) String() string {
 func (*GatewayMgmtWelcome) ProtoMessage() {}
 
 func (x *GatewayMgmtWelcome) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[27]
+	mi := &file_message_proto_msgTypes[28]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3464,7 +3535,7 @@ func (x *GatewayMgmtWelcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtWelcome.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtWelcome) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{27}
+	return file_message_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *GatewayMgmtWelcome) GetOk() bool {
@@ -3552,7 +3623,7 @@ type GatewayMgmtHeartbeat struct {
 func (x *GatewayMgmtHeartbeat) Reset() {
 	*x = GatewayMgmtHeartbeat{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[28]
+		mi := &file_message_proto_msgTypes[29]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3565,7 +3636,7 @@ func (x *GatewayMgmtHeartbeat) String() string {
 func (*GatewayMgmtHeartbeat) ProtoMessage() {}
 
 func (x *GatewayMgmtHeartbeat) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[28]
+	mi := &file_message_proto_msgTypes[29]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3578,7 +3649,7 @@ func (x *GatewayMgmtHeartbeat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtHeartbeat.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtHeartbeat) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{28}
+	return file_message_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *GatewayMgmtHeartbeat) GetGatewayId() string {
@@ -3682,7 +3753,7 @@ type GatewayMgmtHeartbeatAck struct {
 func (x *GatewayMgmtHeartbeatAck) Reset() {
 	*x = GatewayMgmtHeartbeatAck{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[29]
+		mi := &file_message_proto_msgTypes[30]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3695,7 +3766,7 @@ func (x *GatewayMgmtHeartbeatAck) String() string {
 func (*GatewayMgmtHeartbeatAck) ProtoMessage() {}
 
 func (x *GatewayMgmtHeartbeatAck) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[29]
+	mi := &file_message_proto_msgTypes[30]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3708,7 +3779,7 @@ func (x *GatewayMgmtHeartbeatAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtHeartbeatAck.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtHeartbeatAck) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{29}
+	return file_message_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *GatewayMgmtHeartbeatAck) GetOk() bool {
@@ -3776,7 +3847,7 @@ type GatewayMgmtRevocationBatch struct {
 func (x *GatewayMgmtRevocationBatch) Reset() {
 	*x = GatewayMgmtRevocationBatch{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[30]
+		mi := &file_message_proto_msgTypes[31]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3789,7 +3860,7 @@ func (x *GatewayMgmtRevocationBatch) String() string {
 func (*GatewayMgmtRevocationBatch) ProtoMessage() {}
 
 func (x *GatewayMgmtRevocationBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[30]
+	mi := &file_message_proto_msgTypes[31]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3802,7 +3873,7 @@ func (x *GatewayMgmtRevocationBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtRevocationBatch.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtRevocationBatch) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{30}
+	return file_message_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *GatewayMgmtRevocationBatch) GetIssuer() string {
@@ -3863,7 +3934,7 @@ type GatewayMgmtRevocationAck struct {
 func (x *GatewayMgmtRevocationAck) Reset() {
 	*x = GatewayMgmtRevocationAck{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[31]
+		mi := &file_message_proto_msgTypes[32]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3876,7 +3947,7 @@ func (x *GatewayMgmtRevocationAck) String() string {
 func (*GatewayMgmtRevocationAck) ProtoMessage() {}
 
 func (x *GatewayMgmtRevocationAck) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[31]
+	mi := &file_message_proto_msgTypes[32]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3889,7 +3960,7 @@ func (x *GatewayMgmtRevocationAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtRevocationAck.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtRevocationAck) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{31}
+	return file_message_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *GatewayMgmtRevocationAck) GetGatewayId() string {
@@ -3949,7 +4020,7 @@ type GatewayManifestHint struct {
 func (x *GatewayManifestHint) Reset() {
 	*x = GatewayManifestHint{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[32]
+		mi := &file_message_proto_msgTypes[33]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -3962,7 +4033,7 @@ func (x *GatewayManifestHint) String() string {
 func (*GatewayManifestHint) ProtoMessage() {}
 
 func (x *GatewayManifestHint) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[32]
+	mi := &file_message_proto_msgTypes[33]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3975,7 +4046,7 @@ func (x *GatewayManifestHint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayManifestHint.ProtoReflect.Descriptor instead.
 func (*GatewayManifestHint) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{32}
+	return file_message_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *GatewayManifestHint) GetIssuer() string {
@@ -4025,7 +4096,7 @@ type GatewayMgmtManifestHint struct {
 func (x *GatewayMgmtManifestHint) Reset() {
 	*x = GatewayMgmtManifestHint{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[33]
+		mi := &file_message_proto_msgTypes[34]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4038,7 +4109,7 @@ func (x *GatewayMgmtManifestHint) String() string {
 func (*GatewayMgmtManifestHint) ProtoMessage() {}
 
 func (x *GatewayMgmtManifestHint) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[33]
+	mi := &file_message_proto_msgTypes[34]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4051,7 +4122,7 @@ func (x *GatewayMgmtManifestHint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtManifestHint.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtManifestHint) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{33}
+	return file_message_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *GatewayMgmtManifestHint) GetHint() *ManifestShadowHint {
@@ -4079,7 +4150,7 @@ type GatewayMgmtManifestHintBatch struct {
 func (x *GatewayMgmtManifestHintBatch) Reset() {
 	*x = GatewayMgmtManifestHintBatch{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[34]
+		mi := &file_message_proto_msgTypes[35]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4092,7 +4163,7 @@ func (x *GatewayMgmtManifestHintBatch) String() string {
 func (*GatewayMgmtManifestHintBatch) ProtoMessage() {}
 
 func (x *GatewayMgmtManifestHintBatch) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[34]
+	mi := &file_message_proto_msgTypes[35]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4105,7 +4176,7 @@ func (x *GatewayMgmtManifestHintBatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayMgmtManifestHintBatch.ProtoReflect.Descriptor instead.
 func (*GatewayMgmtManifestHintBatch) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{34}
+	return file_message_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *GatewayMgmtManifestHintBatch) GetHints() []*GatewayManifestHint {
@@ -4134,7 +4205,7 @@ type GatewayConnectAck struct {
 func (x *GatewayConnectAck) Reset() {
 	*x = GatewayConnectAck{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[35]
+		mi := &file_message_proto_msgTypes[36]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4147,7 +4218,7 @@ func (x *GatewayConnectAck) String() string {
 func (*GatewayConnectAck) ProtoMessage() {}
 
 func (x *GatewayConnectAck) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[35]
+	mi := &file_message_proto_msgTypes[36]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4160,7 +4231,7 @@ func (x *GatewayConnectAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GatewayConnectAck.ProtoReflect.Descriptor instead.
 func (*GatewayConnectAck) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{35}
+	return file_message_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *GatewayConnectAck) GetOk() bool {
@@ -4241,7 +4312,7 @@ type DeviceAuthRequest struct {
 func (x *DeviceAuthRequest) Reset() {
 	*x = DeviceAuthRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[36]
+		mi := &file_message_proto_msgTypes[37]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4254,7 +4325,7 @@ func (x *DeviceAuthRequest) String() string {
 func (*DeviceAuthRequest) ProtoMessage() {}
 
 func (x *DeviceAuthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[36]
+	mi := &file_message_proto_msgTypes[37]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4267,7 +4338,7 @@ func (x *DeviceAuthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceAuthRequest.ProtoReflect.Descriptor instead.
 func (*DeviceAuthRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{36}
+	return file_message_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *DeviceAuthRequest) GetUserId() string {
@@ -4320,7 +4391,7 @@ type DeviceAuthChallenge struct {
 func (x *DeviceAuthChallenge) Reset() {
 	*x = DeviceAuthChallenge{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[37]
+		mi := &file_message_proto_msgTypes[38]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4333,7 +4404,7 @@ func (x *DeviceAuthChallenge) String() string {
 func (*DeviceAuthChallenge) ProtoMessage() {}
 
 func (x *DeviceAuthChallenge) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[37]
+	mi := &file_message_proto_msgTypes[38]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4346,7 +4417,7 @@ func (x *DeviceAuthChallenge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceAuthChallenge.ProtoReflect.Descriptor instead.
 func (*DeviceAuthChallenge) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{37}
+	return file_message_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *DeviceAuthChallenge) GetChallengeId() string {
@@ -4398,7 +4469,7 @@ type DeviceAuthProof struct {
 func (x *DeviceAuthProof) Reset() {
 	*x = DeviceAuthProof{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[38]
+		mi := &file_message_proto_msgTypes[39]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4411,7 +4482,7 @@ func (x *DeviceAuthProof) String() string {
 func (*DeviceAuthProof) ProtoMessage() {}
 
 func (x *DeviceAuthProof) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[38]
+	mi := &file_message_proto_msgTypes[39]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4424,7 +4495,7 @@ func (x *DeviceAuthProof) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceAuthProof.ProtoReflect.Descriptor instead.
 func (*DeviceAuthProof) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{38}
+	return file_message_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *DeviceAuthProof) GetChallengeId() string {
@@ -4473,7 +4544,7 @@ type DeviceAuthAck struct {
 func (x *DeviceAuthAck) Reset() {
 	*x = DeviceAuthAck{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[39]
+		mi := &file_message_proto_msgTypes[40]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4486,7 +4557,7 @@ func (x *DeviceAuthAck) String() string {
 func (*DeviceAuthAck) ProtoMessage() {}
 
 func (x *DeviceAuthAck) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[39]
+	mi := &file_message_proto_msgTypes[40]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4499,7 +4570,7 @@ func (x *DeviceAuthAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceAuthAck.ProtoReflect.Descriptor instead.
 func (*DeviceAuthAck) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{39}
+	return file_message_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *DeviceAuthAck) GetOk() bool {
@@ -4571,7 +4642,7 @@ type DeviceRenameRequest struct {
 func (x *DeviceRenameRequest) Reset() {
 	*x = DeviceRenameRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[40]
+		mi := &file_message_proto_msgTypes[41]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4584,7 +4655,7 @@ func (x *DeviceRenameRequest) String() string {
 func (*DeviceRenameRequest) ProtoMessage() {}
 
 func (x *DeviceRenameRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[40]
+	mi := &file_message_proto_msgTypes[41]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4597,7 +4668,7 @@ func (x *DeviceRenameRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceRenameRequest.ProtoReflect.Descriptor instead.
 func (*DeviceRenameRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{40}
+	return file_message_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *DeviceRenameRequest) GetRequestId() uint64 {
@@ -4636,7 +4707,7 @@ type DeviceRenameResponse struct {
 func (x *DeviceRenameResponse) Reset() {
 	*x = DeviceRenameResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[41]
+		mi := &file_message_proto_msgTypes[42]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4649,7 +4720,7 @@ func (x *DeviceRenameResponse) String() string {
 func (*DeviceRenameResponse) ProtoMessage() {}
 
 func (x *DeviceRenameResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[41]
+	mi := &file_message_proto_msgTypes[42]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4662,7 +4733,7 @@ func (x *DeviceRenameResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceRenameResponse.ProtoReflect.Descriptor instead.
 func (*DeviceRenameResponse) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{41}
+	return file_message_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *DeviceRenameResponse) GetRequestId() uint64 {
@@ -4713,7 +4784,7 @@ type DebugCollectRequest struct {
 func (x *DebugCollectRequest) Reset() {
 	*x = DebugCollectRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[42]
+		mi := &file_message_proto_msgTypes[43]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4726,7 +4797,7 @@ func (x *DebugCollectRequest) String() string {
 func (*DebugCollectRequest) ProtoMessage() {}
 
 func (x *DebugCollectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[42]
+	mi := &file_message_proto_msgTypes[43]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4739,7 +4810,7 @@ func (x *DebugCollectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DebugCollectRequest.ProtoReflect.Descriptor instead.
 func (*DebugCollectRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{42}
+	return file_message_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *DebugCollectRequest) GetRequestId() uint64 {
@@ -4778,7 +4849,7 @@ type DebugCollectResponse struct {
 func (x *DebugCollectResponse) Reset() {
 	*x = DebugCollectResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[43]
+		mi := &file_message_proto_msgTypes[44]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4791,7 +4862,7 @@ func (x *DebugCollectResponse) String() string {
 func (*DebugCollectResponse) ProtoMessage() {}
 
 func (x *DebugCollectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[43]
+	mi := &file_message_proto_msgTypes[44]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4804,7 +4875,7 @@ func (x *DebugCollectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DebugCollectResponse.ProtoReflect.Descriptor instead.
 func (*DebugCollectResponse) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{43}
+	return file_message_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *DebugCollectResponse) GetRequestId() uint64 {
@@ -4856,7 +4927,7 @@ type DebugWatchStartRequest struct {
 func (x *DebugWatchStartRequest) Reset() {
 	*x = DebugWatchStartRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[44]
+		mi := &file_message_proto_msgTypes[45]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4869,7 +4940,7 @@ func (x *DebugWatchStartRequest) String() string {
 func (*DebugWatchStartRequest) ProtoMessage() {}
 
 func (x *DebugWatchStartRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[44]
+	mi := &file_message_proto_msgTypes[45]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4882,7 +4953,7 @@ func (x *DebugWatchStartRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DebugWatchStartRequest.ProtoReflect.Descriptor instead.
 func (*DebugWatchStartRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{44}
+	return file_message_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *DebugWatchStartRequest) GetRequestId() uint64 {
@@ -4929,7 +5000,7 @@ type DebugWatchStartResponse struct {
 func (x *DebugWatchStartResponse) Reset() {
 	*x = DebugWatchStartResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[45]
+		mi := &file_message_proto_msgTypes[46]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -4942,7 +5013,7 @@ func (x *DebugWatchStartResponse) String() string {
 func (*DebugWatchStartResponse) ProtoMessage() {}
 
 func (x *DebugWatchStartResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[45]
+	mi := &file_message_proto_msgTypes[46]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4955,7 +5026,7 @@ func (x *DebugWatchStartResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DebugWatchStartResponse.ProtoReflect.Descriptor instead.
 func (*DebugWatchStartResponse) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{45}
+	return file_message_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *DebugWatchStartResponse) GetRequestId() uint64 {
@@ -5013,7 +5084,7 @@ type DebugWatchStopRequest struct {
 func (x *DebugWatchStopRequest) Reset() {
 	*x = DebugWatchStopRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[46]
+		mi := &file_message_proto_msgTypes[47]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5026,7 +5097,7 @@ func (x *DebugWatchStopRequest) String() string {
 func (*DebugWatchStopRequest) ProtoMessage() {}
 
 func (x *DebugWatchStopRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[46]
+	mi := &file_message_proto_msgTypes[47]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5039,7 +5110,7 @@ func (x *DebugWatchStopRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DebugWatchStopRequest.ProtoReflect.Descriptor instead.
 func (*DebugWatchStopRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{46}
+	return file_message_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *DebugWatchStopRequest) GetRequestId() uint64 {
@@ -5078,7 +5149,7 @@ type DebugWatchStopResponse struct {
 func (x *DebugWatchStopResponse) Reset() {
 	*x = DebugWatchStopResponse{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[47]
+		mi := &file_message_proto_msgTypes[48]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5091,7 +5162,7 @@ func (x *DebugWatchStopResponse) String() string {
 func (*DebugWatchStopResponse) ProtoMessage() {}
 
 func (x *DebugWatchStopResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[47]
+	mi := &file_message_proto_msgTypes[48]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5104,7 +5175,7 @@ func (x *DebugWatchStopResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DebugWatchStopResponse.ProtoReflect.Descriptor instead.
 func (*DebugWatchStopResponse) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{47}
+	return file_message_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *DebugWatchStopResponse) GetRequestId() uint64 {
@@ -5157,7 +5228,7 @@ type DebugWatchEvent struct {
 func (x *DebugWatchEvent) Reset() {
 	*x = DebugWatchEvent{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[48]
+		mi := &file_message_proto_msgTypes[49]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5170,7 +5241,7 @@ func (x *DebugWatchEvent) String() string {
 func (*DebugWatchEvent) ProtoMessage() {}
 
 func (x *DebugWatchEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[48]
+	mi := &file_message_proto_msgTypes[49]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5183,7 +5254,7 @@ func (x *DebugWatchEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DebugWatchEvent.ProtoReflect.Descriptor instead.
 func (*DebugWatchEvent) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{48}
+	return file_message_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *DebugWatchEvent) GetWatchId() uint64 {
@@ -5242,7 +5313,7 @@ type DeviceInfo struct {
 func (x *DeviceInfo) Reset() {
 	*x = DeviceInfo{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[49]
+		mi := &file_message_proto_msgTypes[50]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5255,7 +5326,7 @@ func (x *DeviceInfo) String() string {
 func (*DeviceInfo) ProtoMessage() {}
 
 func (x *DeviceInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[49]
+	mi := &file_message_proto_msgTypes[50]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5268,7 +5339,7 @@ func (x *DeviceInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceInfo.ProtoReflect.Descriptor instead.
 func (*DeviceInfo) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{49}
+	return file_message_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *DeviceInfo) GetName() string {
@@ -5362,7 +5433,7 @@ type SignedNetworkManifest struct {
 func (x *SignedNetworkManifest) Reset() {
 	*x = SignedNetworkManifest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[50]
+		mi := &file_message_proto_msgTypes[51]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5375,7 +5446,7 @@ func (x *SignedNetworkManifest) String() string {
 func (*SignedNetworkManifest) ProtoMessage() {}
 
 func (x *SignedNetworkManifest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[50]
+	mi := &file_message_proto_msgTypes[51]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5388,7 +5459,7 @@ func (x *SignedNetworkManifest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SignedNetworkManifest.ProtoReflect.Descriptor instead.
 func (*SignedNetworkManifest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{50}
+	return file_message_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *SignedNetworkManifest) GetAlg() string {
@@ -5438,7 +5509,7 @@ type NetworkManifest struct {
 func (x *NetworkManifest) Reset() {
 	*x = NetworkManifest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[51]
+		mi := &file_message_proto_msgTypes[52]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5451,7 +5522,7 @@ func (x *NetworkManifest) String() string {
 func (*NetworkManifest) ProtoMessage() {}
 
 func (x *NetworkManifest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[51]
+	mi := &file_message_proto_msgTypes[52]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5464,7 +5535,7 @@ func (x *NetworkManifest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetworkManifest.ProtoReflect.Descriptor instead.
 func (*NetworkManifest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{51}
+	return file_message_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *NetworkManifest) GetSchemaVersion() uint32 {
@@ -5547,7 +5618,7 @@ type ManifestNetworkConfig struct {
 func (x *ManifestNetworkConfig) Reset() {
 	*x = ManifestNetworkConfig{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[52]
+		mi := &file_message_proto_msgTypes[53]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5560,7 +5631,7 @@ func (x *ManifestNetworkConfig) String() string {
 func (*ManifestNetworkConfig) ProtoMessage() {}
 
 func (x *ManifestNetworkConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[52]
+	mi := &file_message_proto_msgTypes[53]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5573,7 +5644,7 @@ func (x *ManifestNetworkConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManifestNetworkConfig.ProtoReflect.Descriptor instead.
 func (*ManifestNetworkConfig) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{52}
+	return file_message_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ManifestNetworkConfig) GetVirtualGateway() uint32 {
@@ -5635,7 +5706,7 @@ type ManifestMember struct {
 func (x *ManifestMember) Reset() {
 	*x = ManifestMember{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[53]
+		mi := &file_message_proto_msgTypes[54]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5648,7 +5719,7 @@ func (x *ManifestMember) String() string {
 func (*ManifestMember) ProtoMessage() {}
 
 func (x *ManifestMember) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[53]
+	mi := &file_message_proto_msgTypes[54]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5661,7 +5732,7 @@ func (x *ManifestMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManifestMember.ProtoReflect.Descriptor instead.
 func (*ManifestMember) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{53}
+	return file_message_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *ManifestMember) GetDeviceId() string {
@@ -5728,7 +5799,7 @@ type ManifestGateway struct {
 func (x *ManifestGateway) Reset() {
 	*x = ManifestGateway{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[54]
+		mi := &file_message_proto_msgTypes[55]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5741,7 +5812,7 @@ func (x *ManifestGateway) String() string {
 func (*ManifestGateway) ProtoMessage() {}
 
 func (x *ManifestGateway) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[54]
+	mi := &file_message_proto_msgTypes[55]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5754,7 +5825,7 @@ func (x *ManifestGateway) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManifestGateway.ProtoReflect.Descriptor instead.
 func (*ManifestGateway) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{54}
+	return file_message_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *ManifestGateway) GetGatewayId() string {
@@ -5808,7 +5879,7 @@ type ManifestShadowHint struct {
 func (x *ManifestShadowHint) Reset() {
 	*x = ManifestShadowHint{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[55]
+		mi := &file_message_proto_msgTypes[56]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5821,7 +5892,7 @@ func (x *ManifestShadowHint) String() string {
 func (*ManifestShadowHint) ProtoMessage() {}
 
 func (x *ManifestShadowHint) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[55]
+	mi := &file_message_proto_msgTypes[56]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5834,7 +5905,7 @@ func (x *ManifestShadowHint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ManifestShadowHint.ProtoReflect.Descriptor instead.
 func (*ManifestShadowHint) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{55}
+	return file_message_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *ManifestShadowHint) GetIssuer() string {
@@ -5903,7 +5974,7 @@ type DeviceList struct {
 func (x *DeviceList) Reset() {
 	*x = DeviceList{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[56]
+		mi := &file_message_proto_msgTypes[57]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -5916,7 +5987,7 @@ func (x *DeviceList) String() string {
 func (*DeviceList) ProtoMessage() {}
 
 func (x *DeviceList) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[56]
+	mi := &file_message_proto_msgTypes[57]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5929,7 +6000,7 @@ func (x *DeviceList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeviceList.ProtoReflect.Descriptor instead.
 func (*DeviceList) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{56}
+	return file_message_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *DeviceList) GetEpoch() uint32 {
@@ -6052,7 +6123,7 @@ type PunchInfo struct {
 func (x *PunchInfo) Reset() {
 	*x = PunchInfo{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[57]
+		mi := &file_message_proto_msgTypes[58]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -6065,7 +6136,7 @@ func (x *PunchInfo) String() string {
 func (*PunchInfo) ProtoMessage() {}
 
 func (x *PunchInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[57]
+	mi := &file_message_proto_msgTypes[58]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6078,7 +6149,7 @@ func (x *PunchInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchInfo.ProtoReflect.Descriptor instead.
 func (*PunchInfo) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{57}
+	return file_message_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *PunchInfo) GetPublicIpList() []uint32 {
@@ -6179,7 +6250,7 @@ type PunchEndpoint struct {
 func (x *PunchEndpoint) Reset() {
 	*x = PunchEndpoint{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[58]
+		mi := &file_message_proto_msgTypes[59]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -6192,7 +6263,7 @@ func (x *PunchEndpoint) String() string {
 func (*PunchEndpoint) ProtoMessage() {}
 
 func (x *PunchEndpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[58]
+	mi := &file_message_proto_msgTypes[59]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6205,7 +6276,7 @@ func (x *PunchEndpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchEndpoint.ProtoReflect.Descriptor instead.
 func (*PunchEndpoint) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{58}
+	return file_message_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *PunchEndpoint) GetIp() uint32 {
@@ -6259,7 +6330,7 @@ type PunchRequest struct {
 func (x *PunchRequest) Reset() {
 	*x = PunchRequest{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[59]
+		mi := &file_message_proto_msgTypes[60]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -6272,7 +6343,7 @@ func (x *PunchRequest) String() string {
 func (*PunchRequest) ProtoMessage() {}
 
 func (x *PunchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[59]
+	mi := &file_message_proto_msgTypes[60]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6285,7 +6356,7 @@ func (x *PunchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchRequest.ProtoReflect.Descriptor instead.
 func (*PunchRequest) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{59}
+	return file_message_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *PunchRequest) GetSessionId() uint64 {
@@ -6395,7 +6466,7 @@ type PunchAck struct {
 func (x *PunchAck) Reset() {
 	*x = PunchAck{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[60]
+		mi := &file_message_proto_msgTypes[61]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -6408,7 +6479,7 @@ func (x *PunchAck) String() string {
 func (*PunchAck) ProtoMessage() {}
 
 func (x *PunchAck) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[60]
+	mi := &file_message_proto_msgTypes[61]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6421,7 +6492,7 @@ func (x *PunchAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchAck.ProtoReflect.Descriptor instead.
 func (*PunchAck) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{60}
+	return file_message_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *PunchAck) GetSessionId() uint64 {
@@ -6486,7 +6557,7 @@ type PunchStart struct {
 func (x *PunchStart) Reset() {
 	*x = PunchStart{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[61]
+		mi := &file_message_proto_msgTypes[62]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -6499,7 +6570,7 @@ func (x *PunchStart) String() string {
 func (*PunchStart) ProtoMessage() {}
 
 func (x *PunchStart) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[61]
+	mi := &file_message_proto_msgTypes[62]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6512,7 +6583,7 @@ func (x *PunchStart) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchStart.ProtoReflect.Descriptor instead.
 func (*PunchStart) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{61}
+	return file_message_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *PunchStart) GetSessionId() uint64 {
@@ -6603,7 +6674,7 @@ type PunchResult struct {
 func (x *PunchResult) Reset() {
 	*x = PunchResult{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[62]
+		mi := &file_message_proto_msgTypes[63]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -6616,7 +6687,7 @@ func (x *PunchResult) String() string {
 func (*PunchResult) ProtoMessage() {}
 
 func (x *PunchResult) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[62]
+	mi := &file_message_proto_msgTypes[63]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6629,7 +6700,7 @@ func (x *PunchResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PunchResult.ProtoReflect.Descriptor instead.
 func (*PunchResult) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{62}
+	return file_message_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *PunchResult) GetSessionId() uint64 {
@@ -6713,7 +6784,7 @@ type ClientStatusInfo struct {
 func (x *ClientStatusInfo) Reset() {
 	*x = ClientStatusInfo{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[63]
+		mi := &file_message_proto_msgTypes[64]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -6726,7 +6797,7 @@ func (x *ClientStatusInfo) String() string {
 func (*ClientStatusInfo) ProtoMessage() {}
 
 func (x *ClientStatusInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[63]
+	mi := &file_message_proto_msgTypes[64]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6739,7 +6810,7 @@ func (x *ClientStatusInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClientStatusInfo.ProtoReflect.Descriptor instead.
 func (*ClientStatusInfo) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{63}
+	return file_message_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ClientStatusInfo) GetSource() uint32 {
@@ -6837,7 +6908,7 @@ type RouteItem struct {
 func (x *RouteItem) Reset() {
 	*x = RouteItem{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[64]
+		mi := &file_message_proto_msgTypes[65]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -6850,7 +6921,7 @@ func (x *RouteItem) String() string {
 func (*RouteItem) ProtoMessage() {}
 
 func (x *RouteItem) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[64]
+	mi := &file_message_proto_msgTypes[65]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6863,7 +6934,7 @@ func (x *RouteItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteItem.ProtoReflect.Descriptor instead.
 func (*RouteItem) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{64}
+	return file_message_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *RouteItem) GetNextIp() uint32 {
@@ -6896,7 +6967,7 @@ type PeerPunchOffer struct {
 func (x *PeerPunchOffer) Reset() {
 	*x = PeerPunchOffer{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[65]
+		mi := &file_message_proto_msgTypes[66]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -6909,7 +6980,7 @@ func (x *PeerPunchOffer) String() string {
 func (*PeerPunchOffer) ProtoMessage() {}
 
 func (x *PeerPunchOffer) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[65]
+	mi := &file_message_proto_msgTypes[66]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6922,7 +6993,7 @@ func (x *PeerPunchOffer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerPunchOffer.ProtoReflect.Descriptor instead.
 func (*PeerPunchOffer) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{65}
+	return file_message_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *PeerPunchOffer) GetSessionId() uint64 {
@@ -7040,7 +7111,7 @@ type PeerPunchAnswer struct {
 func (x *PeerPunchAnswer) Reset() {
 	*x = PeerPunchAnswer{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[66]
+		mi := &file_message_proto_msgTypes[67]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -7053,7 +7124,7 @@ func (x *PeerPunchAnswer) String() string {
 func (*PeerPunchAnswer) ProtoMessage() {}
 
 func (x *PeerPunchAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[66]
+	mi := &file_message_proto_msgTypes[67]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7066,7 +7137,7 @@ func (x *PeerPunchAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerPunchAnswer.ProtoReflect.Descriptor instead.
 func (*PeerPunchAnswer) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{66}
+	return file_message_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *PeerPunchAnswer) GetSessionId() uint64 {
@@ -7179,7 +7250,7 @@ type PeerPunchCancel struct {
 func (x *PeerPunchCancel) Reset() {
 	*x = PeerPunchCancel{}
 	if protoimpl.UnsafeEnabled {
-		mi := &file_message_proto_msgTypes[67]
+		mi := &file_message_proto_msgTypes[68]
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		ms.StoreMessageInfo(mi)
 	}
@@ -7192,7 +7263,7 @@ func (x *PeerPunchCancel) String() string {
 func (*PeerPunchCancel) ProtoMessage() {}
 
 func (x *PeerPunchCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_message_proto_msgTypes[67]
+	mi := &file_message_proto_msgTypes[68]
 	if protoimpl.UnsafeEnabled && x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7205,7 +7276,7 @@ func (x *PeerPunchCancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeerPunchCancel.ProtoReflect.Descriptor instead.
 func (*PeerPunchCancel) Descriptor() ([]byte, []int) {
-	return file_message_proto_rawDescGZIP(), []int{67}
+	return file_message_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *PeerPunchCancel) GetSessionId() uint64 {
@@ -7233,22 +7304,34 @@ var file_message_proto_rawDesc = []byte{
 	0x6e, 0x67, 0x65, 0x72, 0x18, 0x03, 0x20, 0x01, 0x28, 0x09, 0x52, 0x09, 0x6b, 0x65, 0x79, 0x46,
 	0x69, 0x6e, 0x67, 0x65, 0x72, 0x12, 0x22, 0x0a, 0x0c, 0x63, 0x61, 0x70, 0x61, 0x62, 0x69, 0x6c,
 	0x69, 0x74, 0x69, 0x65, 0x73, 0x18, 0x04, 0x20, 0x03, 0x28, 0x09, 0x52, 0x0c, 0x63, 0x61, 0x70,
-	0x61, 0x62, 0x69, 0x6c, 0x69, 0x74, 0x69, 0x65, 0x73, 0x22, 0xed, 0x01, 0x0a, 0x11, 0x48, 0x61,
-	0x6e, 0x64, 0x73, 0x68, 0x61, 0x6b, 0x65, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12,
-	0x18, 0x0a, 0x07, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09,
-	0x52, 0x07, 0x76, 0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x12, 0x1d, 0x0a, 0x0a, 0x70, 0x75, 0x62,
-	0x6c, 0x69, 0x63, 0x5f, 0x6b, 0x65, 0x79, 0x18, 0x03, 0x20, 0x01, 0x28, 0x0c, 0x52, 0x09, 0x70,
-	0x75, 0x62, 0x6c, 0x69, 0x63, 0x4b, 0x65, 0x79, 0x12, 0x1d, 0x0a, 0x0a, 0x6b, 0x65, 0x79, 0x5f,
-	0x66, 0x69, 0x6e, 0x67, 0x65, 0x72, 0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x09, 0x6b, 0x65,
-	0x79, 0x46, 0x69, 0x6e, 0x67, 0x65, 0x72, 0x12, 0x22, 0x0a, 0x0c, 0x63, 0x61, 0x70, 0x61, 0x62,
-	0x69, 0x6c, 0x69, 0x74, 0x69, 0x65, 0x73, 0x18, 0x05, 0x20, 0x03, 0x28, 0x09, 0x52, 0x0c, 0x63,
-	0x61, 0x70, 0x61, 0x62, 0x69, 0x6c, 0x69, 0x74, 0x69, 0x65, 0x73, 0x12, 0x2d, 0x0a, 0x12, 0x72,
-	0x65, 0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x6e, 0x6f, 0x6e, 0x63,
-	0x65, 0x18, 0x06, 0x20, 0x01, 0x28, 0x0c, 0x52, 0x11, 0x72, 0x65, 0x67, 0x69, 0x73, 0x74, 0x72,
-	0x61, 0x74, 0x69, 0x6f, 0x6e, 0x4e, 0x6f, 0x6e, 0x63, 0x65, 0x12, 0x2d, 0x0a, 0x13, 0x73, 0x65,
-	0x72, 0x76, 0x65, 0x72, 0x5f, 0x74, 0x69, 0x6d, 0x65, 0x5f, 0x75, 0x6e, 0x69, 0x78, 0x5f, 0x6d,
-	0x73, 0x18, 0x07, 0x20, 0x01, 0x28, 0x03, 0x52, 0x10, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72, 0x54,
-	0x69, 0x6d, 0x65, 0x55, 0x6e, 0x69, 0x78, 0x4d, 0x73, 0x22, 0xd7, 0x02, 0x0a, 0x13, 0x52, 0x65,
+	0x61, 0x62, 0x69, 0x6c, 0x69, 0x74, 0x69, 0x65, 0x73, 0x22, 0x48, 0x0a, 0x10, 0x4d, 0x61, 0x6e,
+	0x69, 0x66, 0x65, 0x73, 0x74, 0x54, 0x72, 0x75, 0x73, 0x74, 0x4b, 0x65, 0x79, 0x12, 0x15, 0x0a,
+	0x06, 0x6b, 0x65, 0x79, 0x5f, 0x69, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x05, 0x6b,
+	0x65, 0x79, 0x49, 0x64, 0x12, 0x1d, 0x0a, 0x0a, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x5f, 0x6b,
+	0x65, 0x79, 0x18, 0x02, 0x20, 0x01, 0x28, 0x0c, 0x52, 0x09, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63,
+	0x4b, 0x65, 0x79, 0x22, 0xe3, 0x02, 0x0a, 0x11, 0x48, 0x61, 0x6e, 0x64, 0x73, 0x68, 0x61, 0x6b,
+	0x65, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12, 0x18, 0x0a, 0x07, 0x76, 0x65, 0x72,
+	0x73, 0x69, 0x6f, 0x6e, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09, 0x52, 0x07, 0x76, 0x65, 0x72, 0x73,
+	0x69, 0x6f, 0x6e, 0x12, 0x1d, 0x0a, 0x0a, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x5f, 0x6b, 0x65,
+	0x79, 0x18, 0x03, 0x20, 0x01, 0x28, 0x0c, 0x52, 0x09, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x4b,
+	0x65, 0x79, 0x12, 0x1d, 0x0a, 0x0a, 0x6b, 0x65, 0x79, 0x5f, 0x66, 0x69, 0x6e, 0x67, 0x65, 0x72,
+	0x18, 0x04, 0x20, 0x01, 0x28, 0x09, 0x52, 0x09, 0x6b, 0x65, 0x79, 0x46, 0x69, 0x6e, 0x67, 0x65,
+	0x72, 0x12, 0x22, 0x0a, 0x0c, 0x63, 0x61, 0x70, 0x61, 0x62, 0x69, 0x6c, 0x69, 0x74, 0x69, 0x65,
+	0x73, 0x18, 0x05, 0x20, 0x03, 0x28, 0x09, 0x52, 0x0c, 0x63, 0x61, 0x70, 0x61, 0x62, 0x69, 0x6c,
+	0x69, 0x74, 0x69, 0x65, 0x73, 0x12, 0x2d, 0x0a, 0x12, 0x72, 0x65, 0x67, 0x69, 0x73, 0x74, 0x72,
+	0x61, 0x74, 0x69, 0x6f, 0x6e, 0x5f, 0x6e, 0x6f, 0x6e, 0x63, 0x65, 0x18, 0x06, 0x20, 0x01, 0x28,
+	0x0c, 0x52, 0x11, 0x72, 0x65, 0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x4e,
+	0x6f, 0x6e, 0x63, 0x65, 0x12, 0x2d, 0x0a, 0x13, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72, 0x5f, 0x74,
+	0x69, 0x6d, 0x65, 0x5f, 0x75, 0x6e, 0x69, 0x78, 0x5f, 0x6d, 0x73, 0x18, 0x07, 0x20, 0x01, 0x28,
+	0x03, 0x52, 0x10, 0x73, 0x65, 0x72, 0x76, 0x65, 0x72, 0x54, 0x69, 0x6d, 0x65, 0x55, 0x6e, 0x69,
+	0x78, 0x4d, 0x73, 0x12, 0x27, 0x0a, 0x0f, 0x6d, 0x61, 0x6e, 0x69, 0x66, 0x65, 0x73, 0x74, 0x5f,
+	0x69, 0x73, 0x73, 0x75, 0x65, 0x72, 0x18, 0x08, 0x20, 0x01, 0x28, 0x09, 0x52, 0x0e, 0x6d, 0x61,
+	0x6e, 0x69, 0x66, 0x65, 0x73, 0x74, 0x49, 0x73, 0x73, 0x75, 0x65, 0x72, 0x12, 0x4b, 0x0a, 0x14,
+	0x6d, 0x61, 0x6e, 0x69, 0x66, 0x65, 0x73, 0x74, 0x5f, 0x70, 0x75, 0x62, 0x6c, 0x69, 0x63, 0x5f,
+	0x6b, 0x65, 0x79, 0x73, 0x18, 0x09, 0x20, 0x03, 0x28, 0x0b, 0x32, 0x19, 0x2e, 0x6d, 0x65, 0x73,
+	0x73, 0x61, 0x67, 0x65, 0x2e, 0x4d, 0x61, 0x6e, 0x69, 0x66, 0x65, 0x73, 0x74, 0x54, 0x72, 0x75,
+	0x73, 0x74, 0x4b, 0x65, 0x79, 0x52, 0x12, 0x6d, 0x61, 0x6e, 0x69, 0x66, 0x65, 0x73, 0x74, 0x50,
+	0x75, 0x62, 0x6c, 0x69, 0x63, 0x4b, 0x65, 0x79, 0x73, 0x22, 0xd7, 0x02, 0x0a, 0x13, 0x52, 0x65,
 	0x67, 0x69, 0x73, 0x74, 0x72, 0x61, 0x74, 0x69, 0x6f, 0x6e, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73,
 	0x74, 0x12, 0x14, 0x0a, 0x05, 0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x18, 0x01, 0x20, 0x01, 0x28, 0x09,
 	0x52, 0x05, 0x74, 0x6f, 0x6b, 0x65, 0x6e, 0x12, 0x1b, 0x0a, 0x09, 0x64, 0x65, 0x76, 0x69, 0x63,
@@ -8672,7 +8755,7 @@ func file_message_proto_rawDescGZIP() []byte {
 }
 
 var file_message_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_message_proto_msgTypes = make([]protoimpl.MessageInfo, 68)
+var file_message_proto_msgTypes = make([]protoimpl.MessageInfo, 69)
 var file_message_proto_goTypes = []interface{}{
 	(RegistrationErrorReason)(0),         // 0: message.RegistrationErrorReason
 	(GatewayChannelKind)(0),              // 1: message.GatewayChannelKind
@@ -8688,145 +8771,147 @@ var file_message_proto_goTypes = []interface{}{
 	(PunchEndpointSelectionPolicy)(0),    // 11: message.PunchEndpointSelectionPolicy
 	(PunchResultCode)(0),                 // 12: message.PunchResultCode
 	(*HandshakeRequest)(nil),             // 13: message.HandshakeRequest
-	(*HandshakeResponse)(nil),            // 14: message.HandshakeResponse
-	(*RegistrationRequest)(nil),          // 15: message.RegistrationRequest
-	(*DnsProfile)(nil),                   // 16: message.DnsProfile
-	(*DnsQueryRequest)(nil),              // 17: message.DnsQueryRequest
-	(*DnsQueryResponse)(nil),             // 18: message.DnsQueryResponse
-	(*RegistrationResponse)(nil),         // 19: message.RegistrationResponse
-	(*GatewayChannel)(nil),               // 20: message.GatewayChannel
-	(*GatewayAccessGrant)(nil),           // 21: message.GatewayAccessGrant
-	(*RefreshGatewayGrantRequest)(nil),   // 22: message.RefreshGatewayGrantRequest
-	(*RefreshGatewayGrantResponse)(nil),  // 23: message.RefreshGatewayGrantResponse
-	(*GatewayTicketClaims)(nil),          // 24: message.GatewayTicketClaims
-	(*SignedGatewayTicket)(nil),          // 25: message.SignedGatewayTicket
-	(*GatewayReportRequest)(nil),         // 26: message.GatewayReportRequest
-	(*GatewayReportProof)(nil),           // 27: message.GatewayReportProof
-	(*GatewayReportAck)(nil),             // 28: message.GatewayReportAck
-	(*GatewayConnectHello)(nil),          // 29: message.GatewayConnectHello
-	(*GatewayConnectPopProof)(nil),       // 30: message.GatewayConnectPopProof
-	(*SignedGatewayAuthorization)(nil),   // 31: message.SignedGatewayAuthorization
-	(*GatewayAuthorizationPayload)(nil),  // 32: message.GatewayAuthorizationPayload
-	(*SignedGatewayRevocation)(nil),      // 33: message.SignedGatewayRevocation
-	(*GatewayRevocationRecord)(nil),      // 34: message.GatewayRevocationRecord
-	(*GatewayRevocationCursor)(nil),      // 35: message.GatewayRevocationCursor
-	(*GatewayMgmtAuthProof)(nil),         // 36: message.GatewayMgmtAuthProof
-	(*GatewayMgmtHello)(nil),             // 37: message.GatewayMgmtHello
-	(*GatewayMgmtChallenge)(nil),         // 38: message.GatewayMgmtChallenge
-	(*GatewayMgmtAuth)(nil),              // 39: message.GatewayMgmtAuth
-	(*GatewayMgmtWelcome)(nil),           // 40: message.GatewayMgmtWelcome
-	(*GatewayMgmtHeartbeat)(nil),         // 41: message.GatewayMgmtHeartbeat
-	(*GatewayMgmtHeartbeatAck)(nil),      // 42: message.GatewayMgmtHeartbeatAck
-	(*GatewayMgmtRevocationBatch)(nil),   // 43: message.GatewayMgmtRevocationBatch
-	(*GatewayMgmtRevocationAck)(nil),     // 44: message.GatewayMgmtRevocationAck
-	(*GatewayManifestHint)(nil),          // 45: message.GatewayManifestHint
-	(*GatewayMgmtManifestHint)(nil),      // 46: message.GatewayMgmtManifestHint
-	(*GatewayMgmtManifestHintBatch)(nil), // 47: message.GatewayMgmtManifestHintBatch
-	(*GatewayConnectAck)(nil),            // 48: message.GatewayConnectAck
-	(*DeviceAuthRequest)(nil),            // 49: message.DeviceAuthRequest
-	(*DeviceAuthChallenge)(nil),          // 50: message.DeviceAuthChallenge
-	(*DeviceAuthProof)(nil),              // 51: message.DeviceAuthProof
-	(*DeviceAuthAck)(nil),                // 52: message.DeviceAuthAck
-	(*DeviceRenameRequest)(nil),          // 53: message.DeviceRenameRequest
-	(*DeviceRenameResponse)(nil),         // 54: message.DeviceRenameResponse
-	(*DebugCollectRequest)(nil),          // 55: message.DebugCollectRequest
-	(*DebugCollectResponse)(nil),         // 56: message.DebugCollectResponse
-	(*DebugWatchStartRequest)(nil),       // 57: message.DebugWatchStartRequest
-	(*DebugWatchStartResponse)(nil),      // 58: message.DebugWatchStartResponse
-	(*DebugWatchStopRequest)(nil),        // 59: message.DebugWatchStopRequest
-	(*DebugWatchStopResponse)(nil),       // 60: message.DebugWatchStopResponse
-	(*DebugWatchEvent)(nil),              // 61: message.DebugWatchEvent
-	(*DeviceInfo)(nil),                   // 62: message.DeviceInfo
-	(*SignedNetworkManifest)(nil),        // 63: message.SignedNetworkManifest
-	(*NetworkManifest)(nil),              // 64: message.NetworkManifest
-	(*ManifestNetworkConfig)(nil),        // 65: message.ManifestNetworkConfig
-	(*ManifestMember)(nil),               // 66: message.ManifestMember
-	(*ManifestGateway)(nil),              // 67: message.ManifestGateway
-	(*ManifestShadowHint)(nil),           // 68: message.ManifestShadowHint
-	(*DeviceList)(nil),                   // 69: message.DeviceList
-	(*PunchInfo)(nil),                    // 70: message.PunchInfo
-	(*PunchEndpoint)(nil),                // 71: message.PunchEndpoint
-	(*PunchRequest)(nil),                 // 72: message.PunchRequest
-	(*PunchAck)(nil),                     // 73: message.PunchAck
-	(*PunchStart)(nil),                   // 74: message.PunchStart
-	(*PunchResult)(nil),                  // 75: message.PunchResult
-	(*ClientStatusInfo)(nil),             // 76: message.ClientStatusInfo
-	(*RouteItem)(nil),                    // 77: message.RouteItem
-	(*PeerPunchOffer)(nil),               // 78: message.PeerPunchOffer
-	(*PeerPunchAnswer)(nil),              // 79: message.PeerPunchAnswer
-	(*PeerPunchCancel)(nil),              // 80: message.PeerPunchCancel
+	(*ManifestTrustKey)(nil),             // 14: message.ManifestTrustKey
+	(*HandshakeResponse)(nil),            // 15: message.HandshakeResponse
+	(*RegistrationRequest)(nil),          // 16: message.RegistrationRequest
+	(*DnsProfile)(nil),                   // 17: message.DnsProfile
+	(*DnsQueryRequest)(nil),              // 18: message.DnsQueryRequest
+	(*DnsQueryResponse)(nil),             // 19: message.DnsQueryResponse
+	(*RegistrationResponse)(nil),         // 20: message.RegistrationResponse
+	(*GatewayChannel)(nil),               // 21: message.GatewayChannel
+	(*GatewayAccessGrant)(nil),           // 22: message.GatewayAccessGrant
+	(*RefreshGatewayGrantRequest)(nil),   // 23: message.RefreshGatewayGrantRequest
+	(*RefreshGatewayGrantResponse)(nil),  // 24: message.RefreshGatewayGrantResponse
+	(*GatewayTicketClaims)(nil),          // 25: message.GatewayTicketClaims
+	(*SignedGatewayTicket)(nil),          // 26: message.SignedGatewayTicket
+	(*GatewayReportRequest)(nil),         // 27: message.GatewayReportRequest
+	(*GatewayReportProof)(nil),           // 28: message.GatewayReportProof
+	(*GatewayReportAck)(nil),             // 29: message.GatewayReportAck
+	(*GatewayConnectHello)(nil),          // 30: message.GatewayConnectHello
+	(*GatewayConnectPopProof)(nil),       // 31: message.GatewayConnectPopProof
+	(*SignedGatewayAuthorization)(nil),   // 32: message.SignedGatewayAuthorization
+	(*GatewayAuthorizationPayload)(nil),  // 33: message.GatewayAuthorizationPayload
+	(*SignedGatewayRevocation)(nil),      // 34: message.SignedGatewayRevocation
+	(*GatewayRevocationRecord)(nil),      // 35: message.GatewayRevocationRecord
+	(*GatewayRevocationCursor)(nil),      // 36: message.GatewayRevocationCursor
+	(*GatewayMgmtAuthProof)(nil),         // 37: message.GatewayMgmtAuthProof
+	(*GatewayMgmtHello)(nil),             // 38: message.GatewayMgmtHello
+	(*GatewayMgmtChallenge)(nil),         // 39: message.GatewayMgmtChallenge
+	(*GatewayMgmtAuth)(nil),              // 40: message.GatewayMgmtAuth
+	(*GatewayMgmtWelcome)(nil),           // 41: message.GatewayMgmtWelcome
+	(*GatewayMgmtHeartbeat)(nil),         // 42: message.GatewayMgmtHeartbeat
+	(*GatewayMgmtHeartbeatAck)(nil),      // 43: message.GatewayMgmtHeartbeatAck
+	(*GatewayMgmtRevocationBatch)(nil),   // 44: message.GatewayMgmtRevocationBatch
+	(*GatewayMgmtRevocationAck)(nil),     // 45: message.GatewayMgmtRevocationAck
+	(*GatewayManifestHint)(nil),          // 46: message.GatewayManifestHint
+	(*GatewayMgmtManifestHint)(nil),      // 47: message.GatewayMgmtManifestHint
+	(*GatewayMgmtManifestHintBatch)(nil), // 48: message.GatewayMgmtManifestHintBatch
+	(*GatewayConnectAck)(nil),            // 49: message.GatewayConnectAck
+	(*DeviceAuthRequest)(nil),            // 50: message.DeviceAuthRequest
+	(*DeviceAuthChallenge)(nil),          // 51: message.DeviceAuthChallenge
+	(*DeviceAuthProof)(nil),              // 52: message.DeviceAuthProof
+	(*DeviceAuthAck)(nil),                // 53: message.DeviceAuthAck
+	(*DeviceRenameRequest)(nil),          // 54: message.DeviceRenameRequest
+	(*DeviceRenameResponse)(nil),         // 55: message.DeviceRenameResponse
+	(*DebugCollectRequest)(nil),          // 56: message.DebugCollectRequest
+	(*DebugCollectResponse)(nil),         // 57: message.DebugCollectResponse
+	(*DebugWatchStartRequest)(nil),       // 58: message.DebugWatchStartRequest
+	(*DebugWatchStartResponse)(nil),      // 59: message.DebugWatchStartResponse
+	(*DebugWatchStopRequest)(nil),        // 60: message.DebugWatchStopRequest
+	(*DebugWatchStopResponse)(nil),       // 61: message.DebugWatchStopResponse
+	(*DebugWatchEvent)(nil),              // 62: message.DebugWatchEvent
+	(*DeviceInfo)(nil),                   // 63: message.DeviceInfo
+	(*SignedNetworkManifest)(nil),        // 64: message.SignedNetworkManifest
+	(*NetworkManifest)(nil),              // 65: message.NetworkManifest
+	(*ManifestNetworkConfig)(nil),        // 66: message.ManifestNetworkConfig
+	(*ManifestMember)(nil),               // 67: message.ManifestMember
+	(*ManifestGateway)(nil),              // 68: message.ManifestGateway
+	(*ManifestShadowHint)(nil),           // 69: message.ManifestShadowHint
+	(*DeviceList)(nil),                   // 70: message.DeviceList
+	(*PunchInfo)(nil),                    // 71: message.PunchInfo
+	(*PunchEndpoint)(nil),                // 72: message.PunchEndpoint
+	(*PunchRequest)(nil),                 // 73: message.PunchRequest
+	(*PunchAck)(nil),                     // 74: message.PunchAck
+	(*PunchStart)(nil),                   // 75: message.PunchStart
+	(*PunchResult)(nil),                  // 76: message.PunchResult
+	(*ClientStatusInfo)(nil),             // 77: message.ClientStatusInfo
+	(*RouteItem)(nil),                    // 78: message.RouteItem
+	(*PeerPunchOffer)(nil),               // 79: message.PeerPunchOffer
+	(*PeerPunchAnswer)(nil),              // 80: message.PeerPunchAnswer
+	(*PeerPunchCancel)(nil),              // 81: message.PeerPunchCancel
 }
 var file_message_proto_depIdxs = []int32{
-	62, // 0: message.RegistrationResponse.device_info_list:type_name -> message.DeviceInfo
-	21, // 1: message.RegistrationResponse.gateway_access_grant:type_name -> message.GatewayAccessGrant
-	16, // 2: message.RegistrationResponse.dns_profile:type_name -> message.DnsProfile
-	21, // 3: message.RegistrationResponse.gateway_access_grants:type_name -> message.GatewayAccessGrant
-	0,  // 4: message.RegistrationResponse.error_reason:type_name -> message.RegistrationErrorReason
-	68, // 5: message.RegistrationResponse.manifest_shadow_hint:type_name -> message.ManifestShadowHint
-	6,  // 6: message.RegistrationResponse.default_punch_coordinator:type_name -> message.PunchCoordinatorMode
-	1,  // 7: message.GatewayChannel.kind:type_name -> message.GatewayChannelKind
-	20, // 8: message.GatewayAccessGrant.gateway_channel:type_name -> message.GatewayChannel
-	21, // 9: message.RefreshGatewayGrantResponse.gateway_access_grant:type_name -> message.GatewayAccessGrant
-	21, // 10: message.RefreshGatewayGrantResponse.gateway_access_grants:type_name -> message.GatewayAccessGrant
-	2,  // 11: message.RefreshGatewayGrantResponse.result:type_name -> message.RefreshGatewayGrantResult
-	20, // 12: message.GatewayReportRequest.gateway_channel:type_name -> message.GatewayChannel
-	20, // 13: message.GatewayReportProof.gateway_channel:type_name -> message.GatewayChannel
-	3,  // 14: message.GatewayRevocationRecord.kind:type_name -> message.GatewayRevocationKind
-	20, // 15: message.GatewayMgmtAuthProof.gateway_channel:type_name -> message.GatewayChannel
-	20, // 16: message.GatewayMgmtHello.gateway_channel:type_name -> message.GatewayChannel
-	35, // 17: message.GatewayMgmtHello.instance_cursors:type_name -> message.GatewayRevocationCursor
-	20, // 18: message.GatewayMgmtHeartbeat.gateway_channel:type_name -> message.GatewayChannel
-	33, // 19: message.GatewayMgmtRevocationBatch.records:type_name -> message.SignedGatewayRevocation
-	35, // 20: message.GatewayMgmtRevocationAck.instance_cursors:type_name -> message.GatewayRevocationCursor
-	68, // 21: message.GatewayMgmtManifestHint.hint:type_name -> message.ManifestShadowHint
-	45, // 22: message.GatewayMgmtManifestHint.minimal_hint:type_name -> message.GatewayManifestHint
-	45, // 23: message.GatewayMgmtManifestHintBatch.hints:type_name -> message.GatewayManifestHint
-	45, // 24: message.GatewayConnectAck.manifest_hint:type_name -> message.GatewayManifestHint
-	4,  // 25: message.DeviceAuthAck.error_reason:type_name -> message.DeviceAuthErrorReason
-	5,  // 26: message.DeviceInfo.preferred_channel_mode:type_name -> message.ChannelMode
-	6,  // 27: message.DeviceInfo.punch_coordinator:type_name -> message.PunchCoordinatorMode
-	16, // 28: message.ManifestNetworkConfig.dns_profile:type_name -> message.DnsProfile
-	66, // 29: message.ManifestNetworkConfig.members:type_name -> message.ManifestMember
-	67, // 30: message.ManifestNetworkConfig.gateways:type_name -> message.ManifestGateway
-	62, // 31: message.DeviceList.device_info_list:type_name -> message.DeviceInfo
-	21, // 32: message.DeviceList.gateway_access_grants:type_name -> message.GatewayAccessGrant
-	68, // 33: message.DeviceList.manifest_shadow_hint:type_name -> message.ManifestShadowHint
-	6,  // 34: message.DeviceList.default_punch_coordinator:type_name -> message.PunchCoordinatorMode
-	7,  // 35: message.PunchInfo.nat_type:type_name -> message.PunchNatType
-	7,  // 36: message.PunchRequest.source_nat_type:type_name -> message.PunchNatType
-	7,  // 37: message.PunchRequest.target_nat_type:type_name -> message.PunchNatType
-	71, // 38: message.PunchRequest.source_endpoints:type_name -> message.PunchEndpoint
-	71, // 39: message.PunchRequest.target_endpoints:type_name -> message.PunchEndpoint
-	9,  // 40: message.PunchRequest.trigger_reason:type_name -> message.PunchTriggerReason
-	11, // 41: message.PunchRequest.endpoint_selection_policy:type_name -> message.PunchEndpointSelectionPolicy
-	10, // 42: message.PunchAck.phase:type_name -> message.PunchSessionPhase
-	71, // 43: message.PunchStart.peer_endpoints:type_name -> message.PunchEndpoint
-	9,  // 44: message.PunchStart.trigger_reason:type_name -> message.PunchTriggerReason
-	11, // 45: message.PunchStart.endpoint_selection_policy:type_name -> message.PunchEndpointSelectionPolicy
-	12, // 46: message.PunchResult.code:type_name -> message.PunchResultCode
-	71, // 47: message.PunchResult.selected_endpoint:type_name -> message.PunchEndpoint
-	10, // 48: message.PunchResult.phase:type_name -> message.PunchSessionPhase
-	77, // 49: message.ClientStatusInfo.p2p_list:type_name -> message.RouteItem
-	7,  // 50: message.ClientStatusInfo.nat_type:type_name -> message.PunchNatType
-	71, // 51: message.ClientStatusInfo.public_udp_endpoints:type_name -> message.PunchEndpoint
-	9,  // 52: message.ClientStatusInfo.punch_trigger_reason:type_name -> message.PunchTriggerReason
-	71, // 53: message.ClientStatusInfo.local_udp_endpoints:type_name -> message.PunchEndpoint
-	5,  // 54: message.ClientStatusInfo.preferred_channel_mode:type_name -> message.ChannelMode
-	7,  // 55: message.PeerPunchOffer.nat_type:type_name -> message.PunchNatType
-	8,  // 56: message.PeerPunchOffer.punch_model:type_name -> message.PunchNatModel
-	5,  // 57: message.PeerPunchOffer.preferred_channel_mode:type_name -> message.ChannelMode
-	71, // 58: message.PeerPunchOffer.public_udp_endpoints:type_name -> message.PunchEndpoint
-	71, // 59: message.PeerPunchOffer.local_udp_endpoints:type_name -> message.PunchEndpoint
-	7,  // 60: message.PeerPunchAnswer.nat_type:type_name -> message.PunchNatType
-	8,  // 61: message.PeerPunchAnswer.punch_model:type_name -> message.PunchNatModel
-	5,  // 62: message.PeerPunchAnswer.preferred_channel_mode:type_name -> message.ChannelMode
-	71, // 63: message.PeerPunchAnswer.public_udp_endpoints:type_name -> message.PunchEndpoint
-	71, // 64: message.PeerPunchAnswer.local_udp_endpoints:type_name -> message.PunchEndpoint
-	65, // [65:65] is the sub-list for method output_type
-	65, // [65:65] is the sub-list for method input_type
-	65, // [65:65] is the sub-list for extension type_name
-	65, // [65:65] is the sub-list for extension extendee
-	0,  // [0:65] is the sub-list for field type_name
+	14, // 0: message.HandshakeResponse.manifest_public_keys:type_name -> message.ManifestTrustKey
+	63, // 1: message.RegistrationResponse.device_info_list:type_name -> message.DeviceInfo
+	22, // 2: message.RegistrationResponse.gateway_access_grant:type_name -> message.GatewayAccessGrant
+	17, // 3: message.RegistrationResponse.dns_profile:type_name -> message.DnsProfile
+	22, // 4: message.RegistrationResponse.gateway_access_grants:type_name -> message.GatewayAccessGrant
+	0,  // 5: message.RegistrationResponse.error_reason:type_name -> message.RegistrationErrorReason
+	69, // 6: message.RegistrationResponse.manifest_shadow_hint:type_name -> message.ManifestShadowHint
+	6,  // 7: message.RegistrationResponse.default_punch_coordinator:type_name -> message.PunchCoordinatorMode
+	1,  // 8: message.GatewayChannel.kind:type_name -> message.GatewayChannelKind
+	21, // 9: message.GatewayAccessGrant.gateway_channel:type_name -> message.GatewayChannel
+	22, // 10: message.RefreshGatewayGrantResponse.gateway_access_grant:type_name -> message.GatewayAccessGrant
+	22, // 11: message.RefreshGatewayGrantResponse.gateway_access_grants:type_name -> message.GatewayAccessGrant
+	2,  // 12: message.RefreshGatewayGrantResponse.result:type_name -> message.RefreshGatewayGrantResult
+	21, // 13: message.GatewayReportRequest.gateway_channel:type_name -> message.GatewayChannel
+	21, // 14: message.GatewayReportProof.gateway_channel:type_name -> message.GatewayChannel
+	3,  // 15: message.GatewayRevocationRecord.kind:type_name -> message.GatewayRevocationKind
+	21, // 16: message.GatewayMgmtAuthProof.gateway_channel:type_name -> message.GatewayChannel
+	21, // 17: message.GatewayMgmtHello.gateway_channel:type_name -> message.GatewayChannel
+	36, // 18: message.GatewayMgmtHello.instance_cursors:type_name -> message.GatewayRevocationCursor
+	21, // 19: message.GatewayMgmtHeartbeat.gateway_channel:type_name -> message.GatewayChannel
+	34, // 20: message.GatewayMgmtRevocationBatch.records:type_name -> message.SignedGatewayRevocation
+	36, // 21: message.GatewayMgmtRevocationAck.instance_cursors:type_name -> message.GatewayRevocationCursor
+	69, // 22: message.GatewayMgmtManifestHint.hint:type_name -> message.ManifestShadowHint
+	46, // 23: message.GatewayMgmtManifestHint.minimal_hint:type_name -> message.GatewayManifestHint
+	46, // 24: message.GatewayMgmtManifestHintBatch.hints:type_name -> message.GatewayManifestHint
+	46, // 25: message.GatewayConnectAck.manifest_hint:type_name -> message.GatewayManifestHint
+	4,  // 26: message.DeviceAuthAck.error_reason:type_name -> message.DeviceAuthErrorReason
+	5,  // 27: message.DeviceInfo.preferred_channel_mode:type_name -> message.ChannelMode
+	6,  // 28: message.DeviceInfo.punch_coordinator:type_name -> message.PunchCoordinatorMode
+	17, // 29: message.ManifestNetworkConfig.dns_profile:type_name -> message.DnsProfile
+	67, // 30: message.ManifestNetworkConfig.members:type_name -> message.ManifestMember
+	68, // 31: message.ManifestNetworkConfig.gateways:type_name -> message.ManifestGateway
+	63, // 32: message.DeviceList.device_info_list:type_name -> message.DeviceInfo
+	22, // 33: message.DeviceList.gateway_access_grants:type_name -> message.GatewayAccessGrant
+	69, // 34: message.DeviceList.manifest_shadow_hint:type_name -> message.ManifestShadowHint
+	6,  // 35: message.DeviceList.default_punch_coordinator:type_name -> message.PunchCoordinatorMode
+	7,  // 36: message.PunchInfo.nat_type:type_name -> message.PunchNatType
+	7,  // 37: message.PunchRequest.source_nat_type:type_name -> message.PunchNatType
+	7,  // 38: message.PunchRequest.target_nat_type:type_name -> message.PunchNatType
+	72, // 39: message.PunchRequest.source_endpoints:type_name -> message.PunchEndpoint
+	72, // 40: message.PunchRequest.target_endpoints:type_name -> message.PunchEndpoint
+	9,  // 41: message.PunchRequest.trigger_reason:type_name -> message.PunchTriggerReason
+	11, // 42: message.PunchRequest.endpoint_selection_policy:type_name -> message.PunchEndpointSelectionPolicy
+	10, // 43: message.PunchAck.phase:type_name -> message.PunchSessionPhase
+	72, // 44: message.PunchStart.peer_endpoints:type_name -> message.PunchEndpoint
+	9,  // 45: message.PunchStart.trigger_reason:type_name -> message.PunchTriggerReason
+	11, // 46: message.PunchStart.endpoint_selection_policy:type_name -> message.PunchEndpointSelectionPolicy
+	12, // 47: message.PunchResult.code:type_name -> message.PunchResultCode
+	72, // 48: message.PunchResult.selected_endpoint:type_name -> message.PunchEndpoint
+	10, // 49: message.PunchResult.phase:type_name -> message.PunchSessionPhase
+	78, // 50: message.ClientStatusInfo.p2p_list:type_name -> message.RouteItem
+	7,  // 51: message.ClientStatusInfo.nat_type:type_name -> message.PunchNatType
+	72, // 52: message.ClientStatusInfo.public_udp_endpoints:type_name -> message.PunchEndpoint
+	9,  // 53: message.ClientStatusInfo.punch_trigger_reason:type_name -> message.PunchTriggerReason
+	72, // 54: message.ClientStatusInfo.local_udp_endpoints:type_name -> message.PunchEndpoint
+	5,  // 55: message.ClientStatusInfo.preferred_channel_mode:type_name -> message.ChannelMode
+	7,  // 56: message.PeerPunchOffer.nat_type:type_name -> message.PunchNatType
+	8,  // 57: message.PeerPunchOffer.punch_model:type_name -> message.PunchNatModel
+	5,  // 58: message.PeerPunchOffer.preferred_channel_mode:type_name -> message.ChannelMode
+	72, // 59: message.PeerPunchOffer.public_udp_endpoints:type_name -> message.PunchEndpoint
+	72, // 60: message.PeerPunchOffer.local_udp_endpoints:type_name -> message.PunchEndpoint
+	7,  // 61: message.PeerPunchAnswer.nat_type:type_name -> message.PunchNatType
+	8,  // 62: message.PeerPunchAnswer.punch_model:type_name -> message.PunchNatModel
+	5,  // 63: message.PeerPunchAnswer.preferred_channel_mode:type_name -> message.ChannelMode
+	72, // 64: message.PeerPunchAnswer.public_udp_endpoints:type_name -> message.PunchEndpoint
+	72, // 65: message.PeerPunchAnswer.local_udp_endpoints:type_name -> message.PunchEndpoint
+	66, // [66:66] is the sub-list for method output_type
+	66, // [66:66] is the sub-list for method input_type
+	66, // [66:66] is the sub-list for extension type_name
+	66, // [66:66] is the sub-list for extension extendee
+	0,  // [0:66] is the sub-list for field type_name
 }
 
 func init() { file_message_proto_init() }
@@ -8848,7 +8933,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[1].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*HandshakeResponse); i {
+			switch v := v.(*ManifestTrustKey); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8860,7 +8945,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[2].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*RegistrationRequest); i {
+			switch v := v.(*HandshakeResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8872,7 +8957,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[3].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DnsProfile); i {
+			switch v := v.(*RegistrationRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8884,7 +8969,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[4].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DnsQueryRequest); i {
+			switch v := v.(*DnsProfile); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8896,7 +8981,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[5].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DnsQueryResponse); i {
+			switch v := v.(*DnsQueryRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8908,7 +8993,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[6].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*RegistrationResponse); i {
+			switch v := v.(*DnsQueryResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8920,7 +9005,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[7].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayChannel); i {
+			switch v := v.(*RegistrationResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8932,7 +9017,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[8].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayAccessGrant); i {
+			switch v := v.(*GatewayChannel); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8944,7 +9029,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[9].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*RefreshGatewayGrantRequest); i {
+			switch v := v.(*GatewayAccessGrant); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8956,7 +9041,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[10].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*RefreshGatewayGrantResponse); i {
+			switch v := v.(*RefreshGatewayGrantRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8968,7 +9053,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[11].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayTicketClaims); i {
+			switch v := v.(*RefreshGatewayGrantResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8980,7 +9065,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[12].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*SignedGatewayTicket); i {
+			switch v := v.(*GatewayTicketClaims); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -8992,7 +9077,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[13].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayReportRequest); i {
+			switch v := v.(*SignedGatewayTicket); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9004,7 +9089,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[14].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayReportProof); i {
+			switch v := v.(*GatewayReportRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9016,7 +9101,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[15].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayReportAck); i {
+			switch v := v.(*GatewayReportProof); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9028,7 +9113,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[16].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayConnectHello); i {
+			switch v := v.(*GatewayReportAck); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9040,7 +9125,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[17].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayConnectPopProof); i {
+			switch v := v.(*GatewayConnectHello); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9052,7 +9137,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[18].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*SignedGatewayAuthorization); i {
+			switch v := v.(*GatewayConnectPopProof); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9064,7 +9149,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[19].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayAuthorizationPayload); i {
+			switch v := v.(*SignedGatewayAuthorization); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9076,7 +9161,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[20].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*SignedGatewayRevocation); i {
+			switch v := v.(*GatewayAuthorizationPayload); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9088,7 +9173,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[21].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayRevocationRecord); i {
+			switch v := v.(*SignedGatewayRevocation); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9100,7 +9185,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[22].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayRevocationCursor); i {
+			switch v := v.(*GatewayRevocationRecord); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9112,7 +9197,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[23].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtAuthProof); i {
+			switch v := v.(*GatewayRevocationCursor); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9124,7 +9209,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[24].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtHello); i {
+			switch v := v.(*GatewayMgmtAuthProof); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9136,7 +9221,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[25].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtChallenge); i {
+			switch v := v.(*GatewayMgmtHello); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9148,7 +9233,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[26].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtAuth); i {
+			switch v := v.(*GatewayMgmtChallenge); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9160,7 +9245,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[27].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtWelcome); i {
+			switch v := v.(*GatewayMgmtAuth); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9172,7 +9257,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[28].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtHeartbeat); i {
+			switch v := v.(*GatewayMgmtWelcome); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9184,7 +9269,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[29].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtHeartbeatAck); i {
+			switch v := v.(*GatewayMgmtHeartbeat); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9196,7 +9281,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[30].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtRevocationBatch); i {
+			switch v := v.(*GatewayMgmtHeartbeatAck); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9208,7 +9293,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[31].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtRevocationAck); i {
+			switch v := v.(*GatewayMgmtRevocationBatch); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9220,7 +9305,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[32].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayManifestHint); i {
+			switch v := v.(*GatewayMgmtRevocationAck); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9232,7 +9317,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[33].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtManifestHint); i {
+			switch v := v.(*GatewayManifestHint); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9244,7 +9329,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[34].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayMgmtManifestHintBatch); i {
+			switch v := v.(*GatewayMgmtManifestHint); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9256,7 +9341,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[35].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*GatewayConnectAck); i {
+			switch v := v.(*GatewayMgmtManifestHintBatch); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9268,7 +9353,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[36].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DeviceAuthRequest); i {
+			switch v := v.(*GatewayConnectAck); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9280,7 +9365,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[37].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DeviceAuthChallenge); i {
+			switch v := v.(*DeviceAuthRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9292,7 +9377,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[38].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DeviceAuthProof); i {
+			switch v := v.(*DeviceAuthChallenge); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9304,7 +9389,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[39].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DeviceAuthAck); i {
+			switch v := v.(*DeviceAuthProof); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9316,7 +9401,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[40].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DeviceRenameRequest); i {
+			switch v := v.(*DeviceAuthAck); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9328,7 +9413,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[41].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DeviceRenameResponse); i {
+			switch v := v.(*DeviceRenameRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9340,7 +9425,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[42].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DebugCollectRequest); i {
+			switch v := v.(*DeviceRenameResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9352,7 +9437,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[43].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DebugCollectResponse); i {
+			switch v := v.(*DebugCollectRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9364,7 +9449,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[44].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DebugWatchStartRequest); i {
+			switch v := v.(*DebugCollectResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9376,7 +9461,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[45].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DebugWatchStartResponse); i {
+			switch v := v.(*DebugWatchStartRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9388,7 +9473,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[46].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DebugWatchStopRequest); i {
+			switch v := v.(*DebugWatchStartResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9400,7 +9485,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[47].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DebugWatchStopResponse); i {
+			switch v := v.(*DebugWatchStopRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9412,7 +9497,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[48].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DebugWatchEvent); i {
+			switch v := v.(*DebugWatchStopResponse); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9424,7 +9509,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[49].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DeviceInfo); i {
+			switch v := v.(*DebugWatchEvent); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9436,7 +9521,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[50].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*SignedNetworkManifest); i {
+			switch v := v.(*DeviceInfo); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9448,7 +9533,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[51].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*NetworkManifest); i {
+			switch v := v.(*SignedNetworkManifest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9460,7 +9545,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[52].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*ManifestNetworkConfig); i {
+			switch v := v.(*NetworkManifest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9472,7 +9557,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[53].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*ManifestMember); i {
+			switch v := v.(*ManifestNetworkConfig); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9484,7 +9569,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[54].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*ManifestGateway); i {
+			switch v := v.(*ManifestMember); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9496,7 +9581,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[55].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*ManifestShadowHint); i {
+			switch v := v.(*ManifestGateway); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9508,7 +9593,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[56].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*DeviceList); i {
+			switch v := v.(*ManifestShadowHint); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9520,7 +9605,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[57].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*PunchInfo); i {
+			switch v := v.(*DeviceList); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9532,7 +9617,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[58].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*PunchEndpoint); i {
+			switch v := v.(*PunchInfo); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9544,7 +9629,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[59].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*PunchRequest); i {
+			switch v := v.(*PunchEndpoint); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9556,7 +9641,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[60].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*PunchAck); i {
+			switch v := v.(*PunchRequest); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9568,7 +9653,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[61].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*PunchStart); i {
+			switch v := v.(*PunchAck); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9580,7 +9665,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[62].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*PunchResult); i {
+			switch v := v.(*PunchStart); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9592,7 +9677,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[63].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*ClientStatusInfo); i {
+			switch v := v.(*PunchResult); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9604,7 +9689,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[64].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*RouteItem); i {
+			switch v := v.(*ClientStatusInfo); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9616,7 +9701,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[65].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*PeerPunchOffer); i {
+			switch v := v.(*RouteItem); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9628,7 +9713,7 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[66].Exporter = func(v interface{}, i int) interface{} {
-			switch v := v.(*PeerPunchAnswer); i {
+			switch v := v.(*PeerPunchOffer); i {
 			case 0:
 				return &v.state
 			case 1:
@@ -9640,6 +9725,18 @@ func file_message_proto_init() {
 			}
 		}
 		file_message_proto_msgTypes[67].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*PeerPunchAnswer); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_message_proto_msgTypes[68].Exporter = func(v interface{}, i int) interface{} {
 			switch v := v.(*PeerPunchCancel); i {
 			case 0:
 				return &v.state
@@ -9658,7 +9755,7 @@ func file_message_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_message_proto_rawDesc,
 			NumEnums:      13,
-			NumMessages:   68,
+			NumMessages:   69,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

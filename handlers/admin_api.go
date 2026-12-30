@@ -387,6 +387,18 @@ func executeAdminRequest(ctrl *control.Controller, version string, req adminRequ
 		if err != nil {
 			return adminResponse{OK: false, Error: err.Error()}
 		}
+		if pushPackets, pushErr := ctrl.BuildPushDeviceListPacketsForNetwork(strings.TrimSpace(req.NetworkKey)); pushErr != nil {
+			log.Errorf("BuildPushDeviceListPacketsForNetwork after manifest_authority_set error: %v", pushErr)
+		} else {
+			for _, push := range pushPackets {
+				if push == nil || push.DstIP == nil {
+					continue
+				}
+				if err := quicStreams.writeToRoute(push.RouteNetworkKey, util.IpToUint32(push.DstIP), push.Marshal()); err != nil {
+					log.Warnf("PushDeviceList after manifest_authority_set dispatch failed: %s err=%v", push.DstIP, err)
+				}
+			}
+		}
 		status := ctrl.ManifestShadowStatus(ctx)
 		return adminResponse{OK: true, Authority: st, ManifestShadow: &status}
 	case "manifest_rebind_vip":

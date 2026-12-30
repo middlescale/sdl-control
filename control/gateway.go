@@ -942,7 +942,12 @@ func (c *Controller) shouldIssueGatewayTicketV2(
 	if !hasCapability(clientCaps, GatewayTicketV2Capability) {
 		return false
 	}
-	return authCtx.authorityEnabled || !authCtx.legacyTicketsAllowed
+	// While legacy_tickets_allowed is true, keep all clients in the network on
+	// the legacy Gateway relay scope so 0.11.x and 0.9.x peers never split
+	// across RelayScope::Instance and RelayScope::Legacy. Switching
+	// legacy_tickets_allowed=false transitions all upgraded peers to V2
+	// Ed25519 tickets together.
+	return !authCtx.legacyTicketsAllowed
 }
 
 func (c *Controller) gatewayGrantSessionKnownLocked(networkKey string, virtualIP uint32, deviceID string, sessionID uint64) bool {

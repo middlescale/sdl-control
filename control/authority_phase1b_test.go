@@ -1165,3 +1165,136 @@ func TestDelistGatewayNodeByIDFailsOnDBPersistenceErrorPostgres(t *testing.T) {
 		t.Fatalf("expected DelistGatewayNodeByID to return error when DB is closed, got nil")
 	}
 }
+
+func TestHandshakeAdvertisesManifestTrustRoots(t *testing.T) {
+	manPriv := deterministicKey(0x91)
+	manPub := manPriv.Public().(ed25519.PublicKey)
+	extraPub := deterministicKey(0x92).Public().(ed25519.PublicKey)
+
+	t.Setenv("SDL_MANIFEST_SHADOW_ENABLED", "1")
+	t.Setenv("SDL_MANIFEST_SHADOW_ISSUER", "control.example.test")
+	t.Setenv("SDL_MANIFEST_SHADOW_NETWORKS", "*")
+	t.Setenv("SDL_MANIFEST_SHADOW_KEY_ID", "man-k2")
+	t.Setenv("SDL_MANIFEST_SHADOW_PRIVATE_KEY", hex.EncodeToString(manPriv.Seed()))
+	t.Setenv("SDL_MANIFEST_SHADOW_TRUSTED_KEYS", "man-k1="+hex.EncodeToString(extraPub))
+	t.Setenv("SDL_GATEWAY_TICKET_PRIVATE_KEY", hex.EncodeToString(deterministicKey(0x94).Seed()))
+	t.Setenv("GATEWAY_STORE_JSON_PATH", filepath.Join(t.TempDir(), "gateways.json"))
+
+	ctrl, err := NewController(&config.Config{
+		Gateway:       net.ParseIP("10.26.0.1"),
+		Netmask:       "255.255.255.0",
+		DefaultDomain: "ms.net",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.Stop()
+	// ManifestShadowEnabled requires pgStore != nil; verify both disabled (no pgStore)
+	// and enabled (with pgStore) behavior via ManifestTrustRootAdvertisement & HandleHandshakePacket.
+	reqPayload, err := proto.Marshal(&pb.HandshakeRequest{
+		Version:      "0.11.1",
+		Capabilities: []string{ManifestShadowCapability, capabilityUDPEndpointReportV1},
+	})
+	if err != nil {
+		t.Fatalf("marshal HandshakeRequest: %v", err)
+	}
+	reqPkt := &protocol.Packet{
+		Ver:      protocol.V3,
+		Proto:    protocol.ProtocolService,
+		AppProto: protocol.AppProtoHandshakeRequest,
+		SrcIP:    net.ParseIP("127.0.0.1"),
+		DstIP:    net.ParseIP("127.0.0.1"),
+		Payload:  reqPayload,
+	}
+	rspPkt, err := ctrl.HandleHandshakePacket(reqPkt)
+	if err != nil {
+		t.Fatalf("HandleHandshakePacket (no pg): %v", err)
+	}
+	var rspNoPG pb.HandshakeResponse
+	if err := proto.Unmarshal(rspPkt.Payload, &rspNoPG); err != nil {
+		t.Fatalf("unmarshal HandshakeResponse: %v", err)
+	}
+	if rspNoPG.GetManifestIssuer() != "" || len(rspNoPG.GetManifestPublicKeys()) != 0 {
+		t.Fatalf("expected no manifest trust roots when pgStore is nil, got issuer=%q keys=%d", rspNoPG.GetManifestIssuer(), len(rspNoPG.GetManifestPublicKeys()))
+	}
+
+	// Simulate enabled PG store presence.
+	ctrl.pgStore = &store.Store{}
+	defer func() { ctrl.pgStore = nil }()
+	rspPkt2, err := ctrl.HandleHandshakePacket(reqPkt)
+	if err != nil {
+		t.Fatalf("HandleHandshakePacket (pg enabled): %v", err)
+	}
+	var rsp pb.HandshakeResponse
+	if err := proto.Unmarshal(rspPkt2.Payload, &rsp); err != nil {
+		t.Fatalf("unmarshal HandshakeResponse: %v", err)
+	}
+	if rsp.GetManifestIssuer() != "control.example.test" {
+		t.Fatalf("expected manifest_issuer=control.example.test, got %q", rsp.GetManifestIssuer())
+	}
+	keys := rsp.GetManifestPublicKeys()
+	if len(keys) != 2 || keys[0].GetKeyId() != "man-k1" || keys[1].GetKeyId() != "man-k2" {
+		t.Fatalf("expected sorted [man-k1, man-k2], got %+v", keys)
+	}
+	if !bytes.Equal(keys[0].GetPublicKey(), extraPub) || !bytes.Equal(keys[1].GetPublicKey(), manPub) {
+		t.Fatalf("advertised public keys mismatch")
+	}
+}
+
+func TestShouldIssueGatewayTicketV2AvoidsRelayScopeSplitWhileLegacyAllowed(t *testing.T) {
+	t.Setenv("SDL_GATEWAY_TICKET_KEY_ID", "tkt-k1")
+	t.Setenv("SDL_GATEWAY_TICKET_PRIVATE_KEY", hex.EncodeToString(deterministicKey(0x93).Seed()))
+	t.Setenv("GATEWAY_STORE_JSON_PATH", filepath.Join(t.TempDir(), "gateways.json"))
+	ctrl, err := NewController(&config.Config{
+		Gateway:       net.ParseIP("10.26.0.1"),
+		Netmask:       "255.255.255.0",
+		DefaultDomain: "ms.net",
+		Domains: map[string]config.DomainConfig{
+			"ms.net": {
+				Groups: map[string]config.GroupConfig{
+					"sales": {Gateway: net.ParseIP("10.26.0.1"), Netmask: "255.255.255.0"},
+				},
+			},
+		},
+	}, nil)
+	if err != nil {
+		t.Fatalf("NewController: %v", err)
+	}
+	defer ctrl.Stop()
+
+	node := GatewayNodeInfo{
+		GatewayID:    "gw-1",
+		Capabilities: []string{GatewayInstanceIsolationCapability},
+	}
+	modernCaps := []string{GatewayTicketV2Capability}
+	baseAuthCtx := gatewayGrantAuthorityContext{
+		hasBinding:      true,
+		instanceIDBytes: make([]byte, 16),
+		devicePubKey:    make([]byte, 32),
+		bindingRevision: 1,
+	}
+
+	// authority_enabled=true + legacy_tickets_allowed=true MUST stay on legacy
+	// tickets so modern and 0.9.x peers stay in the same Gateway relay scope.
+	mixedCtx := baseAuthCtx
+	mixedCtx.authorityEnabled = true
+	mixedCtx.legacyTicketsAllowed = true
+	if ctrl.shouldIssueGatewayTicketV2(node, modernCaps, mixedCtx) {
+		t.Fatalf("expected V2 ticket issuance to be deferred while legacy_tickets_allowed=true")
+	}
+
+	// Once legacy_tickets_allowed=false, all modern peers switch to V2 tickets.
+	strictCtx := baseAuthCtx
+	strictCtx.authorityEnabled = true
+	strictCtx.legacyTicketsAllowed = false
+	if !ctrl.shouldIssueGatewayTicketV2(node, modernCaps, strictCtx) {
+		t.Fatalf("expected V2 ticket issuance once legacy_tickets_allowed=false")
+	}
+}
