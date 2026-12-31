@@ -687,3 +687,52 @@ func (c *Controller) recordAndCheckLegacyRejection(networkKey, metricKind string
 	}
 	return rateLimited
 }
+
+const RegistrationMetricProofInvalid = "registration_proof_invalid"
+
+func (c *Controller) isProofRejectionRateLimited(remoteAddr net.Addr, deviceID string) bool {
+	if c == nil || c.proofRejects == nil {
+		return false
+	}
+	return c.proofRejects.isRateLimited(
+		legacyRejectionKey(RegistrationMetricProofInvalid, remoteAddr, deviceID),
+		c.legacyAudit.now(),
+	)
+}
+
+func (c *Controller) clearProofRejectionLimit(remoteAddr net.Addr, deviceID string) {
+	if c == nil || c.proofRejects == nil {
+		return
+	}
+	c.proofRejects.clear(legacyRejectionKey(RegistrationMetricProofInvalid, remoteAddr, deviceID))
+}
+
+func (c *Controller) recordAndCheckProofRejection(
+	networkKey string,
+	remoteAddr net.Addr,
+	deviceID string,
+	registrationNonce []byte,
+	detail string,
+) bool {
+	if c == nil || c.proofRejects == nil {
+		return false
+	}
+	c.proofRejectTotal.Add(1)
+	host := registrationRemoteHost(remoteAddr)
+	key := host + "|" + strings.TrimSpace(deviceID) + "|" + RegistrationMetricProofInvalid
+	rateLimited, shouldLog, suppressed := c.proofRejects.record(key, c.legacyAudit.now())
+	if shouldLog {
+		log.Warnf(
+			"registration proof rejected metric=%s network=%s remote=%s device=%s nonce_prefix=%s rate_limited=%v suppressed_in_60s=%d detail=%s",
+			RegistrationMetricProofInvalid,
+			networkKey,
+			host,
+			strings.TrimSpace(deviceID),
+			registrationNoncePrefixHex(registrationNonce),
+			rateLimited,
+			suppressed,
+			detail,
+		)
+	}
+	return rateLimited
+}

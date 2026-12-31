@@ -102,6 +102,11 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 		c.recordAndCheckLegacyRejection(registration.GetToken(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), "rate limited repeated rejected registration")
 		return nil, 0, NetworkIdentity{}, errors.New("registration rate limited: too many rejected legacy attempts; upgrade client and retry later")
 	}
+	if len(registration.GetRegistrationSignature()) > 0 &&
+		c.isProofRejectionRateLimited(remoteAddr, registration.GetDeviceId()) {
+		c.recordAndCheckProofRejection(registration.GetToken(), remoteAddr, registration.GetDeviceId(), registrationNonce, "rate limited repeated invalid registration signatures")
+		return nil, 0, NetworkIdentity{}, errors.New("registration rate limited: too many invalid registration signatures; retry later")
+	}
 
 	authGroup := registration.GetToken()
 	gateway, netmask, err := c.resolveGroupNetworkConfig(authGroup)
@@ -149,8 +154,16 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 
 	// P5-03: cryptographic registration proof and the full modern client
 	// capability set are unconditionally required for every network.
+	// Distinguish truly unsigned legacy clients (len(sig) == 0 -> legacy audit
+	// & legacy rate limit) from signed modern clients whose signature failed
+	// verification (e.g. concurrent handshake nonce overwrite -> proof error
+	// without polluting legacy_capability_rejected).
 	if err := verifyRegistrationProof(&registration, registrationNonce); err != nil {
-		c.recordAndCheckLegacyRejection(preNetworkIdentity.Key(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), err.Error())
+		if len(registration.GetRegistrationSignature()) == 0 {
+			c.recordAndCheckLegacyRejection(preNetworkIdentity.Key(), LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId(), err.Error())
+		} else {
+			c.recordAndCheckProofRejection(preNetworkIdentity.Key(), remoteAddr, registration.GetDeviceId(), registrationNonce, err.Error())
+		}
 		return nil, 0, NetworkIdentity{}, err
 	}
 	if missing := missingCapabilities(negotiatedCapabilities, requiredModernClientCapabilities); len(missing) > 0 {
@@ -384,6 +397,7 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	}
 
 	c.clearLegacyRejectionLimit(LegacyMetricCapabilityRejected, remoteAddr, registration.GetDeviceId())
+	c.clearProofRejectionLimit(remoteAddr, registration.GetDeviceId())
 
 	respPacket := &protocol.Packet{
 		Ver:       protocol.V3,
@@ -1143,6 +1157,27 @@ func (c *Controller) HandleRefreshGatewayGrantPacketInNetwork(request *protocol.
 		DstIP:     request.SrcIP,
 		Payload:   payload,
 	}, nil
+}
+
+func registrationRemoteHost(remoteAddr net.Addr) string {
+	if remoteAddr == nil {
+		return ""
+	}
+	if h, _, err := net.SplitHostPort(remoteAddr.String()); err == nil {
+		return h
+	}
+	return remoteAddr.String()
+}
+
+func registrationNoncePrefixHex(nonce []byte) string {
+	if len(nonce) == 0 {
+		return "none"
+	}
+	n := 4
+	if len(nonce) < n {
+		n = len(nonce)
+	}
+	return fmt.Sprintf("%x", nonce[:n])
 }
 
 func verifyRegistrationProof(registration *pb.RegistrationRequest, registrationNonce []byte) error {
