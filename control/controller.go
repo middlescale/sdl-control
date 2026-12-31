@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -77,6 +78,8 @@ type Controller struct {
 	retirementGateLocks            map[string]*sync.RWMutex
 	beforeRetirementModeUpdateHook func()
 	legacyRejects                  *legacyRejectLimiter
+	proofRejects                   *legacyRejectLimiter
+	proofRejectTotal               atomic.Uint64
 
 	legacyAudit *legacyAuditManager
 }
@@ -280,6 +283,7 @@ func NewController(cfg *config.Config, db *sql.DB) (*Controller, error) {
 		retiredRetirementInstances: make(map[string]struct{}),
 		retirementGateLocks:        make(map[string]*sync.RWMutex),
 		legacyRejects:              newLegacyRejectLimiter(),
+		proofRejects:               newLegacyRejectLimiter(),
 		legacyAudit:              newLegacyAuditManager(),
 	}
 	if pgStore != nil {
