@@ -52,6 +52,9 @@ func StartAdminHTTPServer(ctx context.Context, ctrl *control.Controller, addr st
 		return fmt.Errorf("admin http listen %s: %w", addr, err)
 	}
 	mux := http.NewServeMux()
+	if ctrl != nil {
+		mux.HandleFunc("/readyz", readyzHandler(ctrl))
+	}
 	mux.Handle("/admin/v1/", adminHTTPAuth(token, adminHTTPHandler(ctrl, version)))
 	server := &http.Server{
 		Handler:           mux,

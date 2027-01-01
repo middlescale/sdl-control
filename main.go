@@ -195,6 +195,7 @@ func main() {
 	}
 	defer ctrl.Stop()
 	ctrl.StartManifestRenewalScanner(ctx)
+	go ctrl.MonitorReadiness(ctx)
 
 	adminSocket := firstNonEmpty(os.Getenv("ADMIN_SOCKET_PATH"), "/run/sdl-control/admin.sock")
 	if err := handlers.StartAdminUnixServer(ctx, ctrl, adminSocket, version); err != nil {

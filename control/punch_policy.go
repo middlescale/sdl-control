@@ -204,6 +204,7 @@ func (c *Controller) BuildPushDeviceListPacketsForNetwork(networkKey string) ([]
 				targetNetworkKey:        targetNetworkKey,
 				targetIP:                targetIP,
 				targetDeviceID:          targetClient.DeviceId,
+				targetDevicePubKey:      append([]byte(nil), targetClient.DevicePubKey...),
 				targetCapabilities:      append([]string(nil), targetClient.Capabilities...),
 				epoch:                   uint32(network.Epoch),
 				deviceInfoList:          deviceInfoList,

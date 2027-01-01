@@ -264,6 +264,10 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 		}
 	}
 
+	// Preload punch policy before taking VirtualNetwork.mutex so a cache miss
+	// querying PostgreSQL cannot block unrelated networks under the write lock.
+	punchPolicy := c.GetNetworkPunchPolicy(networkIdentity.Key())
+
 	c.nc.VirtualNetwork.mutex.Lock()
 	locked := true
 	defer func() {
@@ -320,14 +324,9 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	c.nc.TouchCipherSession(remoteAddr)
 	netInfo.Epoch++
 	registrationResp.VirtualIp = virtualIP
-	gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(networkIdentity.Key(), virtualIP, registration.GetDeviceId(), negotiatedCapabilities)
-	registrationResp.GatewayAccessGrant = selectPrimaryGatewayGrant(gatewayGrants)
-	registrationResp.GatewayAccessGrants = gatewayGrants
-	registrationResp.GatewayPolicyRev = gatewayPolicyRev
 	registrationResp.Epoch = uint32(netInfo.Epoch)
 	registrationResp.DeviceInfoList = buildDeviceInfoList(netInfo.Clients, virtualIP)
 	c.enrichDeviceInfoListExitNodesFromClients(registrationResp.DeviceInfoList, netInfo.Clients)
-	punchPolicy := c.GetNetworkPunchPolicy(networkIdentity.Key())
 	annotateDeviceInfoListPunchCoordinator(punchPolicy, clientInfo, netInfo.Clients, registrationResp.DeviceInfoList)
 	registrationResp.PunchPolicyEpoch = punchPolicy.PunchPolicyEpoch
 	registrationResp.PunchScheduleSeq = c.resetClientPunchScheduleSeq(networkIdentity.Key(), virtualIP)
@@ -335,11 +334,30 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 
 	c.nc.VirtualNetwork.mutex.Unlock()
 	locked = false
+	if c.beforeRegistrationGrantHook != nil {
+		c.beforeRegistrationGrantHook(networkIdentity.Key(), registration.GetDeviceId(), virtualIP)
+	}
+	// Grant generation queries PostgreSQL and takes gatewayMu. Do not block
+	// unrelated networks while waiting for either; binding consistency with
+	// both runtime state and persisted DB binding is re-verified before signing.
+	gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForRegistration(
+		networkIdentity.Key(),
+		virtualIP,
+		registration.GetDeviceId(),
+		registration.GetDevicePubKey(),
+		negotiatedCapabilities,
+		usedPersistentVIP,
+	)
+	registrationResp.GatewayAccessGrant = selectPrimaryGatewayGrant(gatewayGrants)
+	registrationResp.GatewayAccessGrants = gatewayGrants
+	registrationResp.GatewayPolicyRev = gatewayPolicyRev
 	if len(registration.GetRegistrationSignature()) != 0 {
-		if hint := c.captureShadowRegistration(networkIdentity.Key(), registration.GetDeviceId(),
-			virtualIP, registration.GetDevicePubKey(), authRecord.AuthExpireAt); hint != nil &&
-			hasCapability(negotiatedCapabilities, ManifestShadowCapability) {
-			registrationResp.ManifestShadowHint = hint
+		if c.verifyRuntimeClientBinding(networkIdentity.Key(), virtualIP, registration.GetDeviceId(), registration.GetDevicePubKey()) {
+			if hint := c.captureShadowRegistration(networkIdentity.Key(), registration.GetDeviceId(),
+				virtualIP, registration.GetDevicePubKey(), authRecord.AuthExpireAt); hint != nil &&
+				hasCapability(negotiatedCapabilities, ManifestShadowCapability) {
+				registrationResp.ManifestShadowHint = hint
+			}
 		}
 		if c.pgStore != nil && c.manifestShadow != nil && c.manifestShadow.IsEnabled() {
 			issuer := c.effectiveAuthorityIssuer()
@@ -725,7 +743,7 @@ func (c *Controller) HandlePullDeviceListPacketInNetwork(request *protocol.Packe
 	deviceList.SyncMinIntervalSecs = odPolicy.ControlSyncMinSecs
 	deviceList.SyncMaxIntervalSecs = odPolicy.ControlSyncMaxSecs
 	deviceList.IdleDisconnectGraceSecs = defaultOnDemandIdleDisconnectGraceSecs
-	deviceList.GatewayAccessGrants, deviceList.GatewayPolicyRev = c.buildGatewayAccessGrantsForExistingClient(routeNetworkKey, selfIP, selfClient.DeviceId, selfClient.Capabilities)
+	deviceList.GatewayAccessGrants, deviceList.GatewayPolicyRev = c.buildGatewayAccessGrantsForExistingClientWithPubKey(routeNetworkKey, selfIP, selfClient.DeviceId, selfClient.DevicePubKey, selfClient.Capabilities)
 	deviceList.ManifestShadowHint = c.ManifestShadowHintForNetwork(routeNetworkKey, selfClient.Capabilities)
 	deviceList.ServerTimeUnixMs = time.Now().UnixMilli()
 	payload, err := proto.Marshal(deviceList)
@@ -793,6 +811,7 @@ type pushDeviceListSnapshot struct {
 	targetNetworkKey        string
 	targetIP                uint32
 	targetDeviceID          string
+	targetDevicePubKey      []byte
 	targetCapabilities      []string
 	epoch                   uint32
 	deviceInfoList          []*pb.DeviceInfo
@@ -807,10 +826,11 @@ func (c *Controller) buildPushDeviceListPacketsFromSnapshots(snapshots []pushDev
 	}
 	packets := make([]*protocol.Packet, 0, len(snapshots))
 	for _, snap := range snapshots {
-		gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(
+		gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClientWithPubKey(
 			snap.targetNetworkKey,
 			snap.targetIP,
 			snap.targetDeviceID,
+			snap.targetDevicePubKey,
 			snap.targetCapabilities,
 		)
 		packet, err := c.buildPushDeviceListPacket(
@@ -865,6 +885,7 @@ func (c *Controller) BuildPushDeviceListPacketsForPeerChangeInNetworkWithOptions
 				targetNetworkKey:        targetNetworkKey,
 				targetIP:                targetIP,
 				targetDeviceID:          targetClient.DeviceId,
+				targetDevicePubKey:      append([]byte(nil), targetClient.DevicePubKey...),
 				targetCapabilities:      append([]string(nil), targetClient.Capabilities...),
 				epoch:                   uint32(network.Epoch),
 				deviceInfoList:          deviceInfoList,
@@ -902,6 +923,7 @@ func (c *Controller) BuildPushDeviceListPacketsForGatewayChange() ([]*protocol.P
 				targetNetworkKey:        targetNetworkKey,
 				targetIP:                targetIP,
 				targetDeviceID:          targetClient.DeviceId,
+				targetDevicePubKey:      append([]byte(nil), targetClient.DevicePubKey...),
 				targetCapabilities:      append([]string(nil), targetClient.Capabilities...),
 				epoch:                   uint32(network.Epoch),
 				deviceInfoList:          deviceInfoList,
@@ -1111,13 +1133,15 @@ func (c *Controller) HandleRefreshGatewayGrantPacketInNetwork(request *protocol.
 		Reason:    "refreshed",
 		Result:    pb.RefreshGatewayGrantResult_REFRESH_GATEWAY_GRANT_RESULT_UPDATED,
 	}
-	grants, gatewayPolicyRev, changed := c.buildGatewayAccessGrantsForRefresh(
+	grants, gatewayPolicyRev, changed := c.buildGatewayAccessGrantsForRefreshWithPubKey(
 		networkKey,
 		req.GetVirtualIp(),
 		req.GetDeviceId(),
+		client.DevicePubKey,
 		req.GetLastSessionId(),
 		req.GetForceReissue(),
 		client.Capabilities,
+		true,
 	)
 	if len(grants) > 0 {
 		resp.GatewayPolicyRev = gatewayPolicyRev

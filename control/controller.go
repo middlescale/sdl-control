@@ -23,6 +23,7 @@ import (
 )
 
 type Controller struct {
+	unready atomic.Bool
 	nc      NetworkControl
 	um      *UserManager
 	gs      *JSONGatewayStore
@@ -65,15 +66,20 @@ type Controller struct {
 	memberCapsByNet       map[string]map[string][]string
 	memberCheckinByNet    map[string]map[string]int64
 
-	retirementModeMu               sync.RWMutex
-	retirementModes                map[string]store.NetworkRetirementState
-	retiredRetirementInstances     map[string]struct{}
-	retirementGateMapMu            sync.Mutex
-	retirementGateLocks            map[string]*sync.RWMutex
-	beforeRetirementModeUpdateHook func()
-	legacyRejects                  *legacyRejectLimiter
-	proofRejects                   *legacyRejectLimiter
-	proofRejectTotal               atomic.Uint64
+	retirementModeMu                     sync.RWMutex
+	retirementModes                      map[string]store.NetworkRetirementState
+	retiredRetirementInstances           map[string]struct{}
+	retirementGateMapMu                  sync.Mutex
+	retirementGateLocks                  map[string]*sync.RWMutex
+	beforeRetirementModeUpdateHook       func()
+	beforeRegistrationGrantHook          func(networkKey, deviceID string, virtualIP uint32)
+	loadGatewayGrantAuthorityContextHook func(networkKey, deviceID string, now time.Time) (gatewayGrantAuthorityContext, bool)
+	legacyRejects                        *legacyRejectLimiter
+	proofRejects                         *legacyRejectLimiter
+	proofRejectTotal                     atomic.Uint64
+
+	readinessChecksMu sync.Mutex
+	readinessChecks   []namedReadinessCheck
 
 	legacyAudit *legacyAuditManager
 }
@@ -97,12 +103,15 @@ type cachedGatewayGrant struct {
 }
 
 type gatewayGrantBuildOptions struct {
-	lastSessionID      uint64
-	lastSessionIDValid bool
-	forceReissue       bool
-	refresh            bool
-	retainExisting     bool
-	clientCapabilities []string
+	lastSessionID            uint64
+	lastSessionIDValid       bool
+	forceReissue             bool
+	refresh                  bool
+	retainExisting           bool
+	clientCapabilities       []string
+	expectedDevicePubKey     []byte
+	requirePersistentBinding bool
+	verifyRuntimeBinding     bool
 }
 
 type deviceAuthChallengeState struct {

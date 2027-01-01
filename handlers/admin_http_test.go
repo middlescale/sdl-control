@@ -210,3 +210,38 @@ func newTestController(t *testing.T) *control.Controller {
 	})
 	return ctrl
 }
+
+func TestAdminHTTPReadyz(t *testing.T) {
+	ctrl := newTestController(t)
+	h := readyzHandler(ctrl)
+
+	req := httptest.NewRequest(http.MethodGet, "/readyz", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.String() != "ok" {
+		t.Fatalf("expected body ok, got %q", rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("expected Cache-Control=no-store, got %q", got)
+	}
+	if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/plain") {
+		t.Fatalf("expected text/plain Content-Type, got %q", got)
+	}
+
+	headReq := httptest.NewRequest(http.MethodHead, "/readyz", nil)
+	headRec := httptest.NewRecorder()
+	h.ServeHTTP(headRec, headReq)
+	if headRec.Code != http.StatusOK || headRec.Body.Len() != 0 {
+		t.Fatalf("expected 200 empty body on HEAD, got %d len=%d", headRec.Code, headRec.Body.Len())
+	}
+
+	postReq := httptest.NewRequest(http.MethodPost, "/readyz", nil)
+	postRec := httptest.NewRecorder()
+	h.ServeHTTP(postRec, postReq)
+	if postRec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("expected 405 on POST, got %d", postRec.Code)
+	}
+}

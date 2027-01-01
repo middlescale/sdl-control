@@ -39,9 +39,30 @@ func (s *http3ControlSession) Close() error {
 	return streamErr
 }
 
+func readyzHandler(ctrl *control.Controller) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if !ctrl.Ready() {
+			http.Error(w, "not ready", http.StatusServiceUnavailable)
+			return
+		}
+		if r.Method == http.MethodHead {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}
+}
+
 func StartHTTP3Server(ctx context.Context, ctrl *control.Controller, addr string, tlsConfig *tls.Config) {
 	mux := http.NewServeMux()
 	if ctrl != nil {
+		mux.HandleFunc("/readyz", readyzHandler(ctrl))
 		mux.HandleFunc("/control", func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != http.MethodPost {
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

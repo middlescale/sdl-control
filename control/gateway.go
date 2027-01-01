@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -202,73 +203,79 @@ func (c *Controller) DelistGatewayNodeByID(gatewayID string) error {
 }
 
 func (c *Controller) ListGateways() []GatewayAdminView {
-	c.gatewayMu.RLock()
-	defer c.gatewayMu.RUnlock()
-	now := time.Now()
-	byID := map[string]GatewayAdminView{}
-	defaultID := strings.TrimSpace(c.cfg.DefaultGatewayID)
-	for gatewayID, endpoint := range c.gatewayAllow {
-		item := byID[gatewayID]
-		item.GatewayID = gatewayID
-		item.Endpoint = endpoint
-		item.Approved = true
-		if gatewayID == defaultID {
-			item.Default = true
-		}
-		byID[gatewayID] = item
-	}
-	for gatewayID, seen := range c.gatewaySeen {
-		item, ok := byID[gatewayID]
-		if !ok {
-			item = GatewayAdminView{
-				GatewayID: gatewayID,
-				Endpoint:  seen.Endpoint,
+	result := func() []GatewayAdminView {
+		c.gatewayMu.RLock()
+		defer c.gatewayMu.RUnlock()
+		now := time.Now()
+		byID := map[string]GatewayAdminView{}
+		defaultID := strings.TrimSpace(c.cfg.DefaultGatewayID)
+		for gatewayID, endpoint := range c.gatewayAllow {
+			item := byID[gatewayID]
+			item.GatewayID = gatewayID
+			item.Endpoint = endpoint
+			item.Approved = true
+			if gatewayID == defaultID {
+				item.Default = true
 			}
-		}
-		if strings.TrimSpace(item.Endpoint) == "" {
-			item.Endpoint = seen.Endpoint
-		}
-		item.Reported = true
-		item.Alive = now.Sub(seen.UpdatedAt) <= gatewayNodeLease
-		item.Version = seen.Version
-		item.Capabilities = append([]string{}, seen.Capabilities...)
-		item.UpdatedAtUnix = seen.UpdatedAt.Unix()
-		byID[gatewayID] = item
-	}
-	for gatewayID, item := range byID {
-		if node, ok := c.gatewayNodes[gatewayID]; ok && (strings.TrimSpace(item.Endpoint) == "" || strings.TrimSpace(node.Endpoint) == strings.TrimSpace(item.Endpoint)) {
-			item.Endpoint = node.Endpoint
-			item.Reported = true
-			item.Alive = now.Sub(node.UpdatedAt) <= gatewayNodeLease
-			item.Version = node.Version
-			item.Capabilities = append([]string{}, node.Capabilities...)
-			item.UpdatedAtUnix = node.UpdatedAt.Unix()
 			byID[gatewayID] = item
 		}
-	}
-	result := make([]GatewayAdminView, 0, len(byID))
+		for gatewayID, seen := range c.gatewaySeen {
+			item, ok := byID[gatewayID]
+			if !ok {
+				item = GatewayAdminView{
+					GatewayID: gatewayID,
+					Endpoint:  seen.Endpoint,
+				}
+			}
+			if strings.TrimSpace(item.Endpoint) == "" {
+				item.Endpoint = seen.Endpoint
+			}
+			item.Reported = true
+			item.Alive = now.Sub(seen.UpdatedAt) <= gatewayNodeLease
+			item.Version = seen.Version
+			item.Capabilities = append([]string{}, seen.Capabilities...)
+			item.UpdatedAtUnix = seen.UpdatedAt.Unix()
+			byID[gatewayID] = item
+		}
+		for gatewayID, item := range byID {
+			if node, ok := c.gatewayNodes[gatewayID]; ok && (strings.TrimSpace(item.Endpoint) == "" || strings.TrimSpace(node.Endpoint) == strings.TrimSpace(item.Endpoint)) {
+				item.Endpoint = node.Endpoint
+				item.Reported = true
+				item.Alive = now.Sub(node.UpdatedAt) <= gatewayNodeLease
+				item.Version = node.Version
+				item.Capabilities = append([]string{}, node.Capabilities...)
+				item.UpdatedAtUnix = node.UpdatedAt.Unix()
+				byID[gatewayID] = item
+			}
+		}
+		out := make([]GatewayAdminView, 0, len(byID))
+		for _, item := range byID {
+			if node, ok := c.gatewayNodes[item.GatewayID]; ok {
+				if len(node.GatewayPubKey) > 0 {
+					item.GatewayPubKeyHex = hex.EncodeToString(node.GatewayPubKey)
+				}
+				item.AuthSeq = node.AuthSeq
+			} else if seen, ok := c.gatewaySeen[item.GatewayID]; ok && len(seen.GatewayPubKey) > 0 {
+				item.GatewayPubKeyHex = hex.EncodeToString(seen.GatewayPubKey)
+			}
+			out = append(out, item)
+		}
+		return out
+	}()
 	var cursors map[string]store.GatewayRevocationCursorRecord
 	if c.pgStore != nil && c.effectiveAuthorityIssuer() != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		cursors, _ = c.pgStore.ListGatewayRevocationCursors(ctx, c.effectiveAuthorityIssuer())
 		cancel()
 	}
-	for _, item := range byID {
-		if node, ok := c.gatewayNodes[item.GatewayID]; ok {
-			if len(node.GatewayPubKey) > 0 {
-				item.GatewayPubKeyHex = hex.EncodeToString(node.GatewayPubKey)
-			}
-			item.AuthSeq = node.AuthSeq
-		} else if seen, ok := c.gatewaySeen[item.GatewayID]; ok && len(seen.GatewayPubKey) > 0 {
-			item.GatewayPubKeyHex = hex.EncodeToString(seen.GatewayPubKey)
-		}
+	for i := range result {
+		item := &result[i]
 		if c.gatewayMgmt != nil {
 			item.MgmtStreamConnected = c.gatewayMgmt.isConnected(item.GatewayID)
 		}
 		if cur, ok := cursors[item.GatewayID]; ok {
 			item.AckedRevocationSeq = cur.AckedRevocationSeq
 		}
-		result = append(result, item)
 	}
 	return result
 }
@@ -459,6 +466,40 @@ func (c *Controller) buildGatewayAccessGrantsForExistingClient(networkKey string
 	return filterCompatibleGatewayGrants(grants, clientCapabilities), policyRev
 }
 
+func (c *Controller) buildGatewayAccessGrantsForExistingClientWithPubKey(
+	networkKey string,
+	virtualIP uint32,
+	deviceID string,
+	expectedPubKey []byte,
+	clientCapabilities []string,
+) ([]*pb.GatewayAccessGrant, uint64) {
+	grants, policyRev, _ := c.buildGatewayAccessGrantsLocked(networkKey, virtualIP, deviceID, gatewayGrantBuildOptions{
+		retainExisting:       true,
+		clientCapabilities:   clientCapabilities,
+		expectedDevicePubKey: expectedPubKey,
+		verifyRuntimeBinding: true,
+	})
+	return filterCompatibleGatewayGrants(grants, clientCapabilities), policyRev
+}
+
+func (c *Controller) buildGatewayAccessGrantsForRegistration(
+	networkKey string,
+	virtualIP uint32,
+	deviceID string,
+	expectedPubKey []byte,
+	clientCapabilities []string,
+	requirePersistentBinding bool,
+) ([]*pb.GatewayAccessGrant, uint64) {
+	grants, policyRev, _ := c.buildGatewayAccessGrantsLocked(networkKey, virtualIP, deviceID, gatewayGrantBuildOptions{
+		retainExisting:           true,
+		clientCapabilities:       clientCapabilities,
+		expectedDevicePubKey:     expectedPubKey,
+		requirePersistentBinding: requirePersistentBinding,
+		verifyRuntimeBinding:     true,
+	})
+	return filterCompatibleGatewayGrants(grants, clientCapabilities), policyRev
+}
+
 func (c *Controller) buildGatewayAccessGrantsForRefresh(
 	networkKey string,
 	virtualIP uint32,
@@ -467,12 +508,36 @@ func (c *Controller) buildGatewayAccessGrantsForRefresh(
 	forceReissue bool,
 	clientCapabilities []string,
 ) ([]*pb.GatewayAccessGrant, uint64, bool) {
+	return c.buildGatewayAccessGrantsForRefreshWithPubKey(
+		networkKey,
+		virtualIP,
+		deviceID,
+		nil,
+		lastSessionID,
+		forceReissue,
+		clientCapabilities,
+		false,
+	)
+}
+
+func (c *Controller) buildGatewayAccessGrantsForRefreshWithPubKey(
+	networkKey string,
+	virtualIP uint32,
+	deviceID string,
+	expectedPubKey []byte,
+	lastSessionID uint64,
+	forceReissue bool,
+	clientCapabilities []string,
+	verifyRuntimeBinding bool,
+) ([]*pb.GatewayAccessGrant, uint64, bool) {
 	grants, policyRev, changed := c.buildGatewayAccessGrantsLocked(networkKey, virtualIP, deviceID, gatewayGrantBuildOptions{
-		lastSessionID:      lastSessionID,
-		forceReissue:       forceReissue,
-		refresh:            true,
-		retainExisting:     true,
-		clientCapabilities: clientCapabilities,
+		lastSessionID:        lastSessionID,
+		forceReissue:         forceReissue,
+		refresh:              true,
+		retainExisting:       true,
+		clientCapabilities:   clientCapabilities,
+		expectedDevicePubKey: expectedPubKey,
+		verifyRuntimeBinding: verifyRuntimeBinding,
 	})
 	return filterCompatibleGatewayGrants(grants, clientCapabilities), policyRev, changed
 }
@@ -497,6 +562,7 @@ type gatewayGrantAuthorityContext struct {
 	authorityEnabled       bool
 	lookupErr              error
 	hasBinding             bool
+	bindingVirtualIP       uint32
 	devicePubKey           []byte
 	bindingRevision        uint64
 	bindingAuthorizedUntil time.Time
@@ -505,6 +571,11 @@ type gatewayGrantAuthorityContext struct {
 }
 
 func (c *Controller) loadGatewayGrantAuthorityContext(networkKey, deviceID string, now time.Time) gatewayGrantAuthorityContext {
+	if c != nil && c.loadGatewayGrantAuthorityContextHook != nil {
+		if ctxVal, ok := c.loadGatewayGrantAuthorityContextHook(networkKey, deviceID, now); ok {
+			return ctxVal
+		}
+	}
 	var out gatewayGrantAuthorityContext
 	if c == nil || c.pgStore == nil || c.manifestShadow == nil {
 		return out
@@ -540,6 +611,9 @@ func (c *Controller) loadGatewayGrantAuthorityContext(networkKey, deviceID strin
 		}
 	} else {
 		out.hasBinding = true
+		if binding.VirtualIP.Is4() {
+			out.bindingVirtualIP = binary.BigEndian.Uint32(binding.VirtualIP.AsSlice())
+		}
 		out.devicePubKey = binding.DevicePubKey
 		out.bindingRevision = binding.BindingRevision
 		out.bindingAuthorizedUntil = binding.AuthorizedUntil
@@ -564,6 +638,55 @@ func (c *Controller) loadGatewayGrantAuthorityContext(networkKey, deviceID strin
 	return out
 }
 
+func validateGatewayGrantBindingConsistency(
+	authCtx gatewayGrantAuthorityContext,
+	virtualIP uint32,
+	opts gatewayGrantBuildOptions,
+) error {
+	if authCtx.hasBinding {
+		if authCtx.bindingVirtualIP == 0 || authCtx.bindingVirtualIP != virtualIP {
+			return fmt.Errorf(
+				"persisted binding virtual_ip mismatch: binding=%s requested=%s",
+				util.Uint32ToIP(authCtx.bindingVirtualIP),
+				util.Uint32ToIP(virtualIP),
+			)
+		}
+		if len(opts.expectedDevicePubKey) > 0 && !bytes.Equal(authCtx.devicePubKey, opts.expectedDevicePubKey) {
+			return errors.New("persisted binding device_pub_key mismatch")
+		}
+	} else if opts.requirePersistentBinding {
+		return errors.New("persisted binding missing")
+	}
+	return nil
+}
+
+func (c *Controller) verifyRuntimeClientBinding(
+	networkKey string,
+	virtualIP uint32,
+	deviceID string,
+	expectedPubKey []byte,
+) bool {
+	if c == nil || virtualIP == 0 || strings.TrimSpace(deviceID) == "" {
+		return false
+	}
+	matched := false
+	c.nc.forEachVirtualNetworkRead(networkKey, func(_ string, network *NetworkInfo) bool {
+		client, ok := network.Clients[virtualIP]
+		if !ok {
+			return false
+		}
+		if client.DeviceId != deviceID {
+			return false
+		}
+		if len(expectedPubKey) > 0 && !bytes.Equal(client.DevicePubKey, expectedPubKey) {
+			return false
+		}
+		matched = true
+		return false
+	})
+	return matched
+}
+
 func (c *Controller) buildGatewayAccessGrantsLocked(
 	networkKey string,
 	virtualIP uint32,
@@ -572,6 +695,9 @@ func (c *Controller) buildGatewayAccessGrantsLocked(
 ) ([]*pb.GatewayAccessGrant, uint64, bool) {
 	now := time.Now()
 	authCtx := c.loadGatewayGrantAuthorityContext(networkKey, deviceID, now)
+	odEnabled := c.GetNetworkOnDemandPolicy(networkKey).OnDemandControlEnabled
+	bindingErr := validateGatewayGrantBindingConsistency(authCtx, virtualIP, opts)
+	runtimeMismatch := opts.verifyRuntimeBinding && !c.verifyRuntimeClientBinding(networkKey, virtualIP, deviceID, opts.expectedDevicePubKey)
 
 	c.gatewayMu.Lock()
 	defer c.gatewayMu.Unlock()
@@ -579,6 +705,14 @@ func (c *Controller) buildGatewayAccessGrantsLocked(
 	policyRev, _ := c.syncGatewayGrantPolicyLocked(nodes)
 	c.pruneGatewayGrantCacheLocked(now)
 	if authCtx.lookupErr != nil {
+		return nil, policyRev, false
+	}
+	if bindingErr != nil {
+		log.Warnf("refusing gateway grant issuance due to persisted binding drift network=%s device=%s vip=%s: %v", networkKey, deviceID, util.Uint32ToIP(virtualIP), bindingErr)
+		return nil, policyRev, false
+	}
+	if runtimeMismatch {
+		log.Warnf("refusing gateway grant issuance because runtime client binding changed network=%s device=%s vip=%s", networkKey, deviceID, util.Uint32ToIP(virtualIP))
 		return nil, policyRev, false
 	}
 	if len(nodes) == 0 && !opts.retainExisting {
@@ -589,7 +723,6 @@ func (c *Controller) buildGatewayAccessGrantsLocked(
 	}
 	grantTTL := gatewayGrantHardTTL
 	softLead := gatewayGrantSoftRefreshLead
-	odEnabled := c.GetNetworkOnDemandPolicy(networkKey).OnDemandControlEnabled
 	if odEnabled && strings.TrimSpace(os.Getenv("GATEWAY_GRANT_HARD_TTL_SECONDS")) == "" {
 		grantTTL = durationFromEnvSeconds("GATEWAY_GRANT_ONDEMAND_HARD_TTL_SECONDS", 72*time.Hour)
 		softLead = grantTTL / 2
