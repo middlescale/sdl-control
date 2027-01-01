@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -309,7 +310,7 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	clientInfo.AuthGroup = authGroup
 	clientInfo.NetworkScope = networkIdentity.Scope()
 	clientInfo.Version = registration.GetVersion()
-	clientInfo.Capabilities = negotiatedCapabilities
+	clientInfo.Capabilities = slices.Clone(negotiatedCapabilities)
 	clientInfo.ControlOnline = true
 	clientInfo.ControlLastSeen = now
 	clientInfo.DataPlaneReachable = false
@@ -317,7 +318,7 @@ func (c *Controller) HandleRegistrationPacketWithSession(
 	clientInfo.PreferredChannelMode = pb.ChannelMode_CHANNEL_MODE_AUTO
 	clientInfo.VirtualIp = virtualIP
 	clientInfo.Address = remoteAddr
-	clientInfo.DevicePubKey = append(clientInfo.DevicePubKey[:0], registration.GetDevicePubKey()...)
+	clientInfo.DevicePubKey = bytes.Clone(registration.GetDevicePubKey())
 	clientInfo.LastJoin = now
 	netInfo.UpsertClient(virtualIP, clientInfo)
 	c.nc.IPSessions.Delete(NewIpSessionKey(networkIdentity.Key(), util.Uint32ToIP(virtualIP)))

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -234,4 +235,66 @@ func TestRegistrationGrantRefusesStaleIssuanceOnInterleavedVIPRebindOrKeyDrift(t
 			t.Fatalf("expected grant issuance refused after concurrent device deletion, got %d grants", len(resp.GetGatewayAccessGrants()))
 		}
 	})
+}
+
+func TestConcurrentRegistrationAndPullOrRefreshNoPubKeyDataRace(t *testing.T) {
+	ctrl, devPriv, devPub, _ := newRegistrationGrantBindingTestController(t)
+	_, vip := runSignedRegistrationForBindingTest(t, ctrl, devPriv, devPub)
+
+	var vipBytes [4]byte
+	vipBytes[0] = byte(vip >> 24)
+	vipBytes[1] = byte(vip >> 16)
+	vipBytes[2] = byte(vip >> 8)
+	vipBytes[3] = byte(vip)
+	srcIP := net.IP(vipBytes[:])
+
+	pullPkt := &protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoPullDeviceList,
+		SrcIP:           srcIP,
+		DstIP:           net.IPv4(0, 0, 0, 1),
+		RouteNetworkKey: "sales.ms.net",
+	}
+	refreshRaw, err := proto.Marshal(&pb.RefreshGatewayGrantRequest{
+		VirtualIp: vip,
+		DeviceId:  "dev-rebind-1",
+	})
+	if err != nil {
+		t.Fatalf("marshal RefreshGatewayGrantRequest: %v", err)
+	}
+	refreshPkt := &protocol.Packet{
+		Ver:             protocol.V3,
+		Proto:           protocol.ProtocolService,
+		AppProto:        protocol.AppProtoRefreshGatewayGrantRequest,
+		SrcIP:           srcIP,
+		DstIP:           net.IPv4(0, 0, 0, 1),
+		RouteNetworkKey: "sales.ms.net",
+		Payload:         refreshRaw,
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 40; i++ {
+			if _, err := ctrl.HandlePullDeviceListPacketInNetwork(pullPkt, "sales.ms.net"); err != nil {
+				t.Errorf("HandlePullDeviceListPacketInNetwork: %v", err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 40; i++ {
+			if _, err := ctrl.HandleRefreshGatewayGrantPacketInNetwork(refreshPkt, "sales.ms.net"); err != nil {
+				t.Errorf("HandleRefreshGatewayGrantPacketInNetwork: %v", err)
+				return
+			}
+		}
+	}()
+	for i := 0; i < 40; i++ {
+		runSignedRegistrationForBindingTest(t, ctrl, devPriv, devPub)
+	}
+	wg.Wait()
 }
