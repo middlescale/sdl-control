@@ -209,15 +209,14 @@ func (c *Controller) BuildPushDeviceListPacketsForNetwork(networkKey string) ([]
 	if networkKey == "" {
 		return nil, nil
 	}
-	var packets []*protocol.Packet
-	var buildErr error
+	var snapshots []pushDeviceListSnapshot
 	c.nc.forEachVirtualNetworkRead(networkKey, func(_ string, network *NetworkInfo) bool {
+		snapshots = make([]pushDeviceListSnapshot, 0, len(network.Clients))
 		for targetIP, targetClient := range network.Clients {
 			if !targetClient.ControlOnline {
 				continue
 			}
 			targetNetworkKey := clientNetworkKey(targetClient, network.Group)
-			gatewayGrants, gatewayPolicyRev := c.buildGatewayAccessGrantsForExistingClient(targetNetworkKey, targetIP, targetClient.DeviceId, targetClient.Capabilities)
 			deviceInfoList := buildDeviceInfoListWithOptions(
 				network.Clients,
 				targetIP,
@@ -226,29 +225,20 @@ func (c *Controller) BuildPushDeviceListPacketsForNetwork(networkKey string) ([]
 			c.enrichDeviceInfoListExitNodesFromClients(deviceInfoList, network.Clients)
 			policy := c.GetNetworkPunchPolicy(targetNetworkKey)
 			annotateDeviceInfoListPunchCoordinator(policy, targetClient, network.Clients, deviceInfoList)
-			seq := c.nextClientPunchScheduleSeq(targetNetworkKey, targetIP)
-			packet, err := c.buildPushDeviceListPacket(
-				targetNetworkKey,
-				targetIP,
-				uint32(network.Epoch),
-				deviceInfoList,
-				gatewayGrants,
-				gatewayPolicyRev,
-				c.ManifestShadowHintForNetwork(targetNetworkKey, targetClient.Capabilities),
-				policy.PunchPolicyEpoch,
-				seq,
-				resolveDefaultPunchCoordinator(policy, targetClient),
-			)
-			if err != nil {
-				buildErr = err
-				return false
-			}
-			packets = append(packets, packet)
+			snapshots = append(snapshots, pushDeviceListSnapshot{
+				targetNetworkKey:        targetNetworkKey,
+				targetIP:                targetIP,
+				targetDeviceID:          targetClient.DeviceId,
+				targetDevicePubKey:      append([]byte(nil), targetClient.DevicePubKey...),
+				targetCapabilities:      append([]string(nil), targetClient.Capabilities...),
+				epoch:                   uint32(network.Epoch),
+				deviceInfoList:          deviceInfoList,
+				punchPolicyEpoch:        policy.PunchPolicyEpoch,
+				punchScheduleSeq:        c.nextClientPunchScheduleSeq(targetNetworkKey, targetIP),
+				defaultPunchCoordinator: resolveDefaultPunchCoordinator(policy, targetClient),
+			})
 		}
 		return false
 	})
-	if buildErr != nil {
-		return nil, buildErr
-	}
-	return packets, nil
+	return c.buildPushDeviceListPacketsFromSnapshots(snapshots)
 }

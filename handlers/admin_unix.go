@@ -10,8 +10,10 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -132,6 +134,10 @@ func StartAdminUnixServer(ctx context.Context, ctrl *control.Controller, socketP
 		closeListener()
 	}()
 	sem := make(chan struct{}, maxAdminUnixConns)
+	slots := newAdminUnixSlotTracker(maxAdminUnixConns)
+	if ctrl != nil {
+		ctrl.RegisterReadinessCheck("admin_unix_slots", slots.readinessCheck)
+	}
 	go func() {
 		defer closeListener()
 		for {
@@ -150,17 +156,124 @@ func StartAdminUnixServer(ctx context.Context, ctrl *control.Controller, socketP
 			}
 			select {
 			case sem <- struct{}{}:
-				go func(c net.Conn) {
-					defer func() { <-sem }()
-					handleAdminConn(ctrl, version, c)
-				}(conn)
+				slotID := slots.acquire()
+				go func(c net.Conn, id uint64) {
+					defer func() {
+						slots.release(id)
+						<-sem
+					}()
+					handleAdminConn(ctrl, version, c, slots, id)
+				}(conn, slotID)
 			default:
 				// Do not let an overloaded connection block the accept loop on a write.
+				slots.recordRejected()
 				_ = conn.Close()
 			}
 		}
 	}()
 	return nil
+}
+
+type adminUnixActiveSlot struct {
+	startedAt time.Time
+	action    string
+}
+
+type adminUnixSlotTracker struct {
+	capacity     int
+	nextID       atomic.Uint64
+	rejected     atomic.Uint64
+	lastWarnUnix atomic.Int64
+
+	mu     sync.Mutex
+	active map[uint64]adminUnixActiveSlot
+}
+
+func newAdminUnixSlotTracker(capacity int) *adminUnixSlotTracker {
+	return &adminUnixSlotTracker{
+		capacity: capacity,
+		active:   make(map[uint64]adminUnixActiveSlot, capacity),
+	}
+}
+
+func (t *adminUnixSlotTracker) acquire() uint64 {
+	id := t.nextID.Add(1)
+	t.mu.Lock()
+	t.active[id] = adminUnixActiveSlot{
+		startedAt: time.Now(),
+		action:    "reading_request",
+	}
+	t.mu.Unlock()
+	return id
+}
+
+func (t *adminUnixSlotTracker) setAction(id uint64, action string) {
+	action = strings.TrimSpace(action)
+	if action == "" {
+		action = "unknown"
+	}
+	t.mu.Lock()
+	if slot, ok := t.active[id]; ok {
+		slot.action = action
+		t.active[id] = slot
+	}
+	t.mu.Unlock()
+}
+
+func (t *adminUnixSlotTracker) release(id uint64) {
+	t.mu.Lock()
+	delete(t.active, id)
+	t.mu.Unlock()
+}
+
+func (t *adminUnixSlotTracker) recordRejected() {
+	t.rejected.Add(1)
+	nowSec := time.Now().Unix()
+	prev := t.lastWarnUnix.Load()
+	if nowSec-prev >= 10 && t.lastWarnUnix.CompareAndSwap(prev, nowSec) {
+		_, detail := t.snapshot(time.Now())
+		log.Warnf("admin unix socket overloaded; closing new connection %s", detail)
+	}
+}
+
+func (t *adminUnixSlotTracker) snapshot(now time.Time) (int, string) {
+	t.mu.Lock()
+	activeCount := len(t.active)
+	counts := make(map[string]int, 8)
+	var oldest time.Duration
+	for _, slot := range t.active {
+		counts[slot.action]++
+		if age := now.Sub(slot.startedAt); age > oldest {
+			oldest = age
+		}
+	}
+	t.mu.Unlock()
+
+	actions := make([]string, 0, len(counts))
+	for action, count := range counts {
+		actions = append(actions, fmt.Sprintf("%s:%d", action, count))
+	}
+	sort.Strings(actions)
+	actionSummary := "none"
+	if len(actions) > 0 {
+		actionSummary = strings.Join(actions, ",")
+	}
+	return activeCount, fmt.Sprintf(
+		"active=%d/%d rejected=%d oldest=%s actions=%s",
+		activeCount,
+		t.capacity,
+		t.rejected.Load(),
+		oldest.Round(time.Millisecond),
+		actionSummary,
+	)
+}
+
+func (t *adminUnixSlotTracker) readinessCheck() (bool, string) {
+	activeCount, detail := t.snapshot(time.Now())
+	if activeCount >= t.capacity {
+		return false, detail
+	}
+	return true, ""
 }
 
 func writeAdminUnixResponse(conn net.Conn, resp adminResponse) error {
@@ -195,7 +308,7 @@ func readAdminUnixRequestLine(conn net.Conn, maxBytes int64, timeout time.Durati
 
 var errAdminRequestTooLarge = errors.New("request too large")
 
-func handleAdminConn(ctrl *control.Controller, version string, conn net.Conn) {
+func handleAdminConn(ctrl *control.Controller, version string, conn net.Conn, slots *adminUnixSlotTracker, slotID uint64) {
 	defer conn.Close()
 	if err := verifyAdminUnixPeer(conn); err != nil {
 		log.Warnf("admin unix socket rejected peer: %v", err)
@@ -215,6 +328,9 @@ func handleAdminConn(ctrl *control.Controller, version string, conn net.Conn) {
 	if err := json.Unmarshal(line, &req); err != nil {
 		_ = writeAdminUnixResponse(conn, adminResponse{OK: false, Error: "invalid json"})
 		return
+	}
+	if slots != nil {
+		slots.setAction(slotID, req.Action)
 	}
 	_ = writeAdminUnixResponse(conn, executeAdminRequest(ctrl, version, req))
 }

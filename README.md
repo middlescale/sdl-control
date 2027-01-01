@@ -4,6 +4,21 @@
 
 SDL is an overlay LAN system: it connects devices across WAN, cloud VPCs, and home networks into isolated virtual networks controlled by policy.
 
+## Control readiness
+
+On the Control HTTP/3 listener, `GET /healthz` checks liveness only.
+Monitor `GET /readyz` via the local admin HTTP listener (`curl -fsS --max-time 3 http://127.0.0.1:8081/readyz` when `admin_http_addr` is enabled) or over HTTP/3 (`curl --http3-only -fsS --max-time 3 https://CONTROL_HOST/readyz`). Alert on repeated failures or timeouts.
+Every 2 seconds Control independently samples write access to the virtual
+network, gateway registry, gateway management, user and on-demand policy
+locks, plus Admin Unix socket concurrency-slot saturation (`admin_unix_slots`).
+Five consecutive misses on the same lock or check yield HTTP 503; logs name
+the failing lock/check (including active admin socket action breakdown) on
+failure and recovery. HTTP 200 means no sustained contention or admin slot
+exhaustion was detected, not proof of database pool, per-network manifest
+lock, management stream write or end-to-end registration health. Also check
+`sdl-admin version` and `sdl-admin gateway --list` with external timeouts.
+Do not automatically restart solely on `/readyz`.
+
 ## Architecture
 
 ```text

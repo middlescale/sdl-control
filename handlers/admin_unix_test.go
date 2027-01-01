@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -191,4 +192,36 @@ func TestAdminUnixDoesNotReplaceLiveSocket(t *testing.T) {
 	if err := json.NewDecoder(conn).Decode(&resp); err != nil || !resp.OK || resp.Version != "first" {
 		t.Fatalf("original listener did not answer: response=%+v err=%v", resp, err)
 	}
+}
+
+func TestAdminUnixSlotTrackerDetectsSaturationAndRecovers(t *testing.T) {
+	tracker := newAdminUnixSlotTracker(2)
+	if ok, detail := tracker.readinessCheck(); !ok || detail != "" {
+		t.Fatalf("expected healthy when empty, got ok=%v detail=%q", ok, detail)
+	}
+	id1 := tracker.acquire()
+	tracker.setAction(id1, "list_device")
+	if ok, _ := tracker.readinessCheck(); !ok {
+		t.Fatal("expected healthy with 1/2 slots occupied")
+	}
+	id2 := tracker.acquire()
+	tracker.setAction(id2, "list_gateway")
+	tracker.recordRejected()
+
+	ok, detail := tracker.readinessCheck()
+	if ok {
+		t.Fatal("expected unhealthy when 2/2 slots occupied")
+	}
+	if !strings.Contains(detail, "active=2/2") ||
+		!strings.Contains(detail, "rejected=1") ||
+		!strings.Contains(detail, "list_device:1") ||
+		!strings.Contains(detail, "list_gateway:1") {
+		t.Fatalf("unexpected diagnostic detail: %q", detail)
+	}
+
+	tracker.release(id1)
+	if ok, detail := tracker.readinessCheck(); !ok || detail != "" {
+		t.Fatalf("expected recovery after releasing a slot, got ok=%v detail=%q", ok, detail)
+	}
+	tracker.release(id2)
 }
